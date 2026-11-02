@@ -7,5 +7,6 @@ dist
 .DS_Store
 work/npm-cache
 outputs/timesheet/
+outputs/eoffice/
 work/email-tools/
 outputs/email/

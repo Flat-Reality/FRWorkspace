@@ -1,0 +1,424 @@
+import { useState } from "react";
+import {
+  ArrowLeft,
+  CalendarDays,
+  HeartPulse,
+  Palmtree,
+  Brain,
+  FileText,
+  Save,
+} from "lucide-react";
+import type { WorkspaceMember } from "./types";
+
+type Kind = "pause" | "sick" | "mental";
+type Draft = {
+  id: string;
+  kind: Kind;
+  start: string;
+  end: string;
+  note: string;
+  savedAt: string;
+};
+const options = {
+  pause: {
+    title: "Schedule a Pause",
+    subtitle: "Plan some time away",
+    icon: Palmtree,
+    image: "pause.png",
+  },
+  sick: {
+    title: "Sick Leave",
+    subtitle: "Rest and recover",
+    icon: HeartPulse,
+    image: "sick.png",
+  },
+  mental: {
+    title: "Mental Health Days",
+    subtitle: "Make space to recharge",
+    icon: Brain,
+    image: "mental.png",
+  },
+};
+const asset = (name: string) =>
+  `${import.meta.env.BASE_URL}resources/eoffice/${name}`;
+const field =
+  "h-12 w-full min-w-0 rounded-lg border border-line bg-paper px-3 outline-none focus:border-forest focus:ring-2 focus:ring-forest/10";
+const daysBetween = (a: string, b: string) =>
+  a && b
+    ? Math.round(
+        (Date.parse(`${b}T12:00Z`) - Date.parse(`${a}T12:00Z`)) / 86400000,
+      ) + 1
+    : 0;
+
+export function OfficeRequests({ member }: { member: WorkspaceMember }) {
+  const storageKey = `workspace-office-drafts:${member.id}`;
+  const [drafts, setDrafts] = useState<Draft[]>(() => {
+    try {
+      const value = JSON.parse(localStorage.getItem(storageKey) || "[]");
+      return Array.isArray(value)
+        ? value.filter(
+            (d: Draft) => d && d.kind in options && typeof d.start === "string",
+          )
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const [kind, setKind] = useState<Kind | null>(null);
+  const [id, setId] = useState("");
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [note, setNote] = useState("");
+  const [certificate, setCertificate] = useState<File | null>(null);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  function open(next: Kind, draft?: Draft) {
+    setKind(next);
+    setId(draft?.id || crypto.randomUUID());
+    setStart(draft?.start || "");
+    setEnd(draft?.end || "");
+    setNote(draft?.note || "");
+    setCertificate(null);
+    setError("");
+    setMessage("");
+  }
+  function save() {
+    if (!kind) return;
+    if (!start || (end && end < start)) {
+      setError("Choose a start date and an end date on or after the start.");
+      return;
+    }
+    const next: Draft = {
+      id,
+      kind,
+      start,
+      end,
+      note: kind === "pause" ? note : "",
+      savedAt: new Date().toISOString(),
+    };
+    const updated = [next, ...drafts.filter((d) => d.id !== id)];
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(updated));
+      setDrafts(updated);
+      setError("");
+      setMessage(
+        "Draft saved in this browser. It has not been submitted or emailed. Medical files are not saved with drafts.",
+      );
+    } catch {
+      setError(
+        "This browser could not save the draft. Your form is still open.",
+      );
+    }
+  }
+  const days = daysBetween(start, end || start);
+  const config = kind ? options[kind] : null;
+  return (
+    <section className="grid gap-5" aria-labelledby="office-request-title">
+      <div>
+        <h2 id="office-request-title" className="text-xl font-semibold">
+          Time away & wellbeing
+        </h2>
+        <p className="mt-2 text-sm text-zinc-500">
+          Plan a pause, request sick leave support, or take time for your mental
+          health.
+        </p>
+      </div>
+      <div className="grid gap-4 md:grid-cols-3">
+        {(Object.keys(options) as Kind[]).map((key) => {
+          const item = options[key];
+          const Icon = item.icon;
+          return (
+            <button
+              type="button"
+              key={key}
+              aria-pressed={kind === key}
+              onClick={() => open(key)}
+              className={`overflow-hidden rounded-xl border bg-paper text-left shadow-soft transition hover:-translate-y-1 ${kind === key ? "border-forest ring-2 ring-forest/10" : "border-line"}`}
+            >
+              <img
+                src={asset(item.image)}
+                alt=""
+                className="aspect-[16/9] w-full object-cover"
+              />
+              <span className="flex items-center gap-3 p-4">
+                <Icon size={23} className="shrink-0 text-forest" />
+                <span>
+                  <span className="block font-semibold">{item.title}</span>
+                  <span className="mt-1 block text-xs text-zinc-500">
+                    {item.subtitle}
+                  </span>
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {kind && config && (
+        <article className="overflow-hidden rounded-xl border border-line bg-paper shadow-soft">
+          <div className="grid md:grid-cols-[1fr_1.2fr]">
+            <img
+              src={asset(config.image)}
+              alt=""
+              className="h-48 w-full object-cover md:h-full"
+            />
+            <div className="p-6 sm:p-8">
+              <button
+                type="button"
+                className="mb-4 inline-flex items-center gap-2 text-sm text-zinc-500"
+                onClick={() => setKind(null)}
+              >
+                <ArrowLeft size={15} />
+                Back to eOffice
+              </button>
+              <h3 className="text-2xl font-semibold">{config.title}</h3>
+              <div className="mt-4 grid gap-3 text-sm leading-6 text-zinc-600">
+                {kind === "pause" && (
+                  <>
+                    <p>
+                      Choose the period you would like to pause your work. You
+                      can leave the end date open if your return date is not
+                      known yet.
+                    </p>
+                    <p>
+                      Payment or financial assistance is not implied by a pause
+                      request.
+                    </p>
+                  </>
+                )}
+                {kind === "sick" && (
+                  <>
+                    <p>
+                      Flat Reality may consider financial support during
+                      incapacity for work when supported by a medical
+                      certificate.
+                    </p>
+                    <p>
+                      Up to <strong>20 paid calendar days per year</strong>,
+                      after at least <strong>3 months of employment</strong>.
+                      The first <strong>3 days of sick leave are unpaid</strong>
+                      .
+                    </p>
+                    <p>
+                      Any allowance is reviewed individually based on average
+                      monthly earnings. There is no guaranteed minimum payment.
+                    </p>
+                  </>
+                )}
+                {kind === "mental" && (
+                  <>
+                    <p>
+                      Take up to <strong>5 calendar days per year</strong> to
+                      recover mentally. No reason or medical certificate is
+                      required.
+                    </p>
+                    <p>
+                      Financial support is available for consideration after at
+                      least <strong>3 months of employment</strong>. Any
+                      allowance depends on average monthly earnings; there is no
+                      guaranteed minimum payment.
+                    </p>
+                    <p>
+                      Unused days expire at the end of the calendar year.
+                      Meetings and deadlines should be adjusted for your time
+                      away. We recommend enabling Do Not Disturb in your work
+                      apps.
+                    </p>
+                  </>
+                )}
+                {kind !== "pause" && (
+                  <p>
+                    Approved financial assistance is included in monthly payroll
+                    and reported as standard income. The company typically does
+                    not withhold this assistance.
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+          <form
+            className="grid gap-5 border-t border-line p-6 sm:p-8"
+            onSubmit={(e) => {
+              e.preventDefault();
+              save();
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h4 className="flex items-center gap-2 font-semibold">
+                <CalendarDays size={19} className="text-forest" />
+                Your period
+              </h4>
+              <span className="rounded-full bg-forest/10 px-3 py-1 text-xs font-semibold text-forest">
+                Draft
+              </span>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="grid gap-2 text-sm font-medium">
+                {kind === "sick"
+                  ? "Official start date of incapacity"
+                  : "Start date"}{" "}
+                *
+                <input
+                  className={field}
+                  type="date"
+                  required
+                  value={start}
+                  onChange={(e) => {
+                    setStart(e.target.value);
+                    setMessage("");
+                  }}
+                />
+              </label>
+              <label className="grid gap-2 text-sm font-medium">
+                End date{" "}
+                {kind === "pause" || kind === "sick" ? "(if known)" : "*"}
+                <input
+                  className={field}
+                  type="date"
+                  min={start || undefined}
+                  required={kind === "mental"}
+                  value={end}
+                  onChange={(e) => {
+                    setEnd(e.target.value);
+                    setMessage("");
+                  }}
+                />
+              </label>
+            </div>
+            {start && days > 0 && (
+              <p className="rounded-lg bg-mist p-4 text-sm">
+                {end
+                  ? `${days} calendar day${days === 1 ? "" : "s"} (both dates included)`
+                  : "Open-ended period; return date to be confirmed."}
+                {kind === "mental" && days > 5 && (
+                  <span className="mt-2 block text-amber-700">
+                    This period exceeds the annual allowance of 5 days. Adjust
+                    the dates before submission.
+                  </span>
+                )}
+                <span className="mt-1 block text-xs text-zinc-500">
+                  Previously approved days and remaining annual allowance will
+                  be checked during review.
+                </span>
+              </p>
+            )}
+            {kind === "sick" && (
+              <label className="grid gap-2 rounded-lg border border-dashed border-line p-5 text-sm font-medium">
+                Medical certificate *
+                <span className="text-xs font-normal text-zinc-500">
+                  Required for coverage review. PDF, JPEG or PNG, up to 10 MB.
+                  Do not include medical details in a message.
+                </span>
+                <input
+                  key={id}
+                  type="file"
+                  accept="application/pdf,image/jpeg,image/png"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (
+                      file &&
+                      (file.size > 10 * 1024 * 1024 ||
+                        ![
+                          "application/pdf",
+                          "image/jpeg",
+                          "image/png",
+                        ].includes(file.type))
+                    ) {
+                      setError("Choose a PDF, JPEG or PNG up to 10 MB.");
+                      e.target.value = "";
+                      setCertificate(null);
+                    } else {
+                      setCertificate(file || null);
+                      setError("");
+                    }
+                  }}
+                />
+                {certificate && (
+                  <span className="text-xs text-zinc-500">
+                    Selected for this preview only. It has not been uploaded.
+                  </span>
+                )}
+              </label>
+            )}
+            {kind === "pause" && (
+              <label className="grid gap-2 text-sm font-medium">
+                Message (optional)
+                <textarea
+                  className="min-h-24 rounded-lg border border-line bg-paper p-3 focus:border-forest"
+                  maxLength={2000}
+                  value={note}
+                  onChange={(e) => {
+                    setNote(e.target.value);
+                    setMessage("");
+                  }}
+                  placeholder="Anything you would like your reviewer to know"
+                />
+              </label>
+            )}
+            <div className="rounded-lg bg-mist p-4 text-sm text-zinc-600">
+              <strong>Submission is not available yet.</strong> You can save a
+              draft. Saving a draft does not change your account status or
+              notify an administrator.
+            </div>
+            {error && (
+              <p role="alert" className="text-sm text-red-600">
+                {error}
+              </p>
+            )}
+            {message && (
+              <p role="status" className="text-sm text-forest">
+                {message}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="submit"
+                className="inline-flex h-11 items-center gap-2 rounded-lg border border-forest px-4 text-sm font-semibold text-forest"
+              >
+                <Save size={16} />
+                Save draft
+              </button>
+              <button
+                type="button"
+                disabled
+                className="h-11 cursor-not-allowed rounded-lg bg-forest px-5 text-sm font-semibold text-white opacity-40"
+              >
+                Submit for review
+              </button>
+            </div>
+          </form>
+        </article>
+      )}
+      {!!drafts.length && (
+        <div className="rounded-xl border border-line bg-paper p-5">
+          <h3 className="flex items-center gap-2 font-semibold">
+            <FileText size={18} className="text-forest" />
+            Your drafts
+          </h3>
+          <p className="mt-1 text-xs text-zinc-500">
+            Saved in this browser for your account. Not submitted.
+          </p>
+          <div className="mt-4 grid gap-2">
+            {drafts.map((d) => (
+              <button
+                key={d.id}
+                onClick={() => open(d.kind, d)}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-4 text-left text-sm"
+              >
+                <span>
+                  <strong>{options[d.kind].title}</strong>
+                  <span className="mt-1 block text-zinc-500">
+                    {d.start}
+                    {d.end ? ` → ${d.end}` : " · End date not set"}
+                  </span>
+                </span>
+                <span className="text-xs font-semibold text-forest">
+                  Continue draft
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
