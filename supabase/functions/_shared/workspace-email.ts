@@ -1,13 +1,15 @@
-export const mailKinds = ['explanation_request', 'strike', 'pause_approved', 'sick_pay_approved', 'mental_health_approved', 'sabbatical_approved', 'monthly_summary', 'onboarding_reminder', 'announcement'] as const;
+export const mailKinds = ['explanation_request', 'strike', 'pause_approved', 'sick_pay_approved', 'mental_health_approved', 'sabbatical_approved', 'monthly_summary', 'onboarding_reminder', 'announcement', 'timer_reminder'] as const;
 export type MailKind = typeof mailKinds[number];
 export type EmailContent = { kind: MailKind; name?: string; title?: string; message?: string; until?: string; period?: string; hours?: number; xp?: number; totalXp?: number };
 export const mailLabels: Record<MailKind, string> = {
+  timer_reminder: 'Did you forget to stop your time tracker?',
   explanation_request: 'Request for explanation', strike: 'Work record update', pause_approved: 'Your pause is approved',
   sick_pay_approved: 'Your sick pay is approved', mental_health_approved: 'Your mental health days are approved',
   sabbatical_approved: 'Your sabbatical is approved', monthly_summary: 'Your month with Flat Reality',
   onboarding_reminder: 'Complete your onboarding', announcement: 'Workspace announcement',
 };
 const banners: Record<MailKind, string> = {
+  timer_reminder: 'monthly',
   explanation_request: 'explanation', strike: 'strike', pause_approved: 'time-off', sick_pay_approved: 'sick-pay',
   mental_health_approved: 'time-off', sabbatical_approved: 'time-off', monthly_summary: 'monthly', onboarding_reminder: 'onboarding', announcement: '',
 };
@@ -23,6 +25,7 @@ export function renderWorkspaceEmail(content: EmailContent, baseUrl = 'https://w
   const title = content.title || mailLabels[content.kind];
   const greeting = `Hi ${content.name || 'there'},`;
   const copy: Record<MailKind, string> = {
+    timer_reminder: 'We noticed possible AFK activity: your timer has been running for more than three hours, and the Workspace session that started it has expired.\n\nSign in to Workspace and open Timesheet to stop the timer yourself. If any time was recorded incorrectly, contact your manager to have it corrected.',
     explanation_request: 'HR has requested an explanation. Please open your Work Records in Workspace to review the request and submit your response.',
     strike: 'A strike has been added to your Work Records. Open Workspace to review the details. If you have questions, contact HR.',
     pause_approved: 'Your pause period has been approved.',

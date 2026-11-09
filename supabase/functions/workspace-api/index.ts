@@ -1156,7 +1156,7 @@ Deno.serve(async (request) => {
 
     if (action === 'timesheet') {
       try {
-        const timesheet = await timesheetAction(supabase, context.actor, body.command as TimeCommand);
+        const timesheet = await timesheetAction(supabase, context.actor, body.command as TimeCommand, await sha256Hex(String(body.sessionToken ?? '')));
         return json({ timesheet });
       } catch (error) {
         return json({ error: error instanceof Error ? error.message : 'Timesheet could not be saved.' }, 400);

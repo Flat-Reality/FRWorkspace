@@ -18,14 +18,18 @@ Deno.serve(async request => {
     const testOnly = (await request.json().catch(() => ({}))).testOnly === true;
     const settings = await db.from('workspace_email_settings').select('enabled').eq('id', true).maybeSingle();
     if (settings.error) throw settings.error;
-    if (!settings.data?.enabled && !testOnly) return json({ enabled: false });
     const user = Deno.env.get('WORKSPACE_SMTP_USERNAME'), pass = Deno.env.get('WORKSPACE_SMTP_PASSWORD');
     if (!user || !pass) return json({ error: 'SMTP is not configured; no XP or emails processed.' }, 503);
     if (!testOnly) {
-      const scheduled = await db.rpc('workspace_email_schedule');
-      if (scheduled.error) throw scheduled.error;
+      const reminders = await db.rpc('workspace_queue_timer_reminders');
+      if (reminders.error) throw reminders.error;
+      if (settings.data?.enabled) {
+        const scheduled = await db.rpc('workspace_email_schedule');
+        if (scheduled.error) throw scheduled.error;
+      }
     }
-    const claimed = testOnly ? await db.rpc('workspace_email_claim', { p_test_only: true }) : await db.rpc('workspace_email_claim');
+    const claimed = testOnly ? await db.rpc('workspace_email_claim', { p_test_only: true })
+      : settings.data?.enabled ? await db.rpc('workspace_email_claim') : await db.rpc('workspace_claim_timer_reminders');
     if (claimed.error) throw claimed.error;
     const transport = nodemailer.createTransport({ host: 'smtp.purelymail.com', port: 465, secure: true, auth: { user, pass }, connectionTimeout: 8000, greetingTimeout: 8000, socketTimeout: 12000, tls: { minVersion: 'TLSv1.2' } });
     let sent = 0;
@@ -33,7 +37,16 @@ Deno.serve(async request => {
       for (const row of claimed.data || []) {
         try {
           if (!validEmail(row.recipient)) throw new Error('Invalid recipient address.');
-          const { subject, html, text } = renderWorkspaceEmail(row.content);
+          if (row.dedupe_key.startsWith('timer-reminder:')) {
+            const eligible = await db.rpc('workspace_timer_reminder_eligible', { p_member_id: row.member_id, p_key: row.dedupe_key });
+            if (eligible.error) throw eligible.error;
+            if (!eligible.data) {
+              const cancelled = await db.from('workspace_email_queue').update({ status: 'cancelled' }).eq('id', row.id).eq('status', 'sending');
+              if (cancelled.error) throw cancelled.error;
+              continue;
+            }
+          }
+          const { subject, html, text } = renderWorkspaceEmail(row.content, row.content.kind === 'timer_reminder' ? (Deno.env.get('WORKSPACE_PUBLIC_URL') || 'https://flat-reality.github.io/FRWorkspace/') : undefined);
           await transport.sendMail({ from: { name: 'FLAT REALITY ENTERTAINMENT GROUP', address: 'hr@flatreality.eu' }, to: row.recipient, replyTo: 'hr@flatreality.eu', subject, html, text, messageId: `<${row.id}@workspace.flatreality.eu>`, headers: { 'Auto-Submitted': 'auto-generated', 'X-Auto-Response-Suppress': 'All' } });
           const saved = await db.from('workspace_email_queue').update({ status: 'sent', sent_at: new Date().toISOString(), last_error: null }).eq('id', row.id).eq('status', 'sending');
           if (saved.error) throw saved.error;

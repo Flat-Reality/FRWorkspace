@@ -12,6 +12,7 @@ export async function timesheetAction(
     benefitPrograms?: string[];
   },
   command: TimeCommand,
+  sessionHash?: string,
 ) {
   for (let attempt = 0; attempt < 5; attempt++) {
     const { data, error } = await db
@@ -26,10 +27,13 @@ export async function timesheetAction(
       projects: member.benefitPrograms ?? [],
     });
     if (next === current) return current;
+    const sessionBinding = command.kind === 'start'
+      ? { timer_session_hash: sessionHash ?? null, reminded_timer_id: null }
+      : next.timer === null ? { timer_session_hash: null } : {};
     if (!data) {
       const inserted = await db
         .from("workspace_timesheets")
-        .insert({ member_id: member.id, document: next, revision: 1 });
+        .insert({ member_id: member.id, document: next, revision: 1, ...sessionBinding });
       if (!inserted.error) return next;
       if (inserted.error.code === "23505") continue;
       throw inserted.error;
@@ -38,6 +42,7 @@ export async function timesheetAction(
       .from("workspace_timesheets")
       .update({
         document: next,
+        ...sessionBinding,
         revision: data.revision + 1,
         updated_at: new Date().toISOString(),
       })
