@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 import { timesheetAction } from './timesheet-store.ts';
 import { emailAdmin } from './email-admin.ts';
+import { officeAction } from './office.ts';
 import type { TimeCommand } from '../_shared/timesheet.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
@@ -1147,6 +1148,25 @@ Deno.serve(async (request) => {
       return json({ error: 'Only limited profile access is available for this account.' }, 403);
     }
 
+    if (action === 'office') {
+      try {
+        const result = await officeAction(supabase, context.actor, context.state, body, request.headers.get('Authorization') || '', async (token, actor) => {
+          const { data, error } = await supabase.auth.getUser(token);
+          const user = data?.user;
+          if (error || !user || user.app_metadata?.provider !== 'azure' || !user.identities?.some(i => i.provider === 'azure') || normalizeEmail(user.email) !== normalizeEmail(actor.entraEmail)) throw new Error('Reauthenticate with your assigned Microsoft Entra account before signing.');
+          const signedIn = Date.parse(user.last_sign_in_at || '');
+          if (!Number.isFinite(signedIn) || signedIn > Date.now()+30000 || Date.now()-signedIn > 10*60*1000) throw new Error('Reauthenticate with Microsoft Entra ID: signing requires a sign-in within the last 10 minutes.');
+          const graphToken = await getGraphAccessToken();
+          const response = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(actor.entraEmail || '')}?$select=id,mail,userPrincipalName`, { headers: { Authorization: `Bearer ${graphToken}` } });
+          if (!response.ok) throw new Error('Microsoft identity could not be verified. Please try again.');
+          const profile = await response.json();
+          if (!actor.entraObjectId || profile.id !== actor.entraObjectId) throw new Error('Microsoft identity does not match this Workspace account.');
+          return { id: profile.id, email: normalizeEmail(user.email) };
+        });
+        return json(result);
+      } catch (error) { return json({error:error instanceof Error?error.message:'eOffice request failed.'},400); }
+    }
+
     if (action === 'email') {
       if (!context.actor.isAdmin) return json({ error: 'Administrator access is required.' }, 403);
       const result = await emailAdmin(supabase, context.actor, context.state.members, body);
@@ -1286,6 +1306,9 @@ Deno.serve(async (request) => {
     }
 
     if (action === 'load') {
+      const reconciledOffice = await supabase.rpc('workspace_office_reconcile');
+      if (reconciledOffice.error) throw reconciledOffice.error;
+      context.state = await loadState();
       const state = await touchMemberLastSeen(context.state, context.actor.id);
       const actor = state.members.find((member) => member.id === context.actor.id) ?? context.actor;
       return json({ state: scrubState(state, actor) });

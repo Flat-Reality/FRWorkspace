@@ -720,7 +720,7 @@ export default function App() {
   const [isCompletingEntraSetup, setIsCompletingEntraSetup] = useState(false);
   const [hasRememberedEntra, setHasRememberedEntra] = useState(() => window.localStorage.getItem(ENTRA_REMEMBERED_KEY) === '1');
   const [showLegacyLogin, setShowLegacyLogin] = useState(false);
-  const [view, setView] = useState<View>(() => window.location.hash.startsWith('#/hr') ? 'admin' : 'dashboard');
+  const [view, setView] = useState<View>(() => window.location.hash.startsWith('#/eoffice') || window.sessionStorage.getItem('workspace-office-return') ? 'eoffice' : window.location.hash.startsWith('#/hr') ? 'admin' : 'dashboard');
   const [profileTab, setProfileTab] = useState<ProfileTab>('profile');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [adminFocusMode, setAdminFocusMode] = useState(false);
@@ -970,7 +970,7 @@ export default function App() {
           setLoginIntroName(displayName(member));
           window.setTimeout(() => setLoginIntroName(''), 1150);
         }
-        setView('dashboard');
+        setView(window.sessionStorage.getItem('workspace-office-return') || window.location.hash.startsWith('#/eoffice') ? 'eoffice' : 'dashboard');
         setLoginError('');
         setPassword('');
       } catch (error) {
@@ -1002,7 +1002,7 @@ export default function App() {
     saveSession(member.id);
     setLoginIntroName(displayName(member));
     window.setTimeout(() => setLoginIntroName(''), 1150);
-    setView('dashboard');
+    setView(window.sessionStorage.getItem('workspace-office-return') || window.location.hash.startsWith('#/eoffice') ? 'eoffice' : 'dashboard');
     setLoginError('');
     setPassword('');
   }
@@ -1436,8 +1436,8 @@ export default function App() {
             />} />
           )}
           {view === 'workRecords' && <WorkRecordsPage member={currentMember} records={workRecords.filter((record) => record.memberId === currentMember.id)} setWorkRecords={updateWorkRecords} />}
-          {view === 'signedDocuments' && <SignedDocuments member={currentMember} />}
-          {view === 'eoffice' && <EOffice member={currentMember} entraIconUrl={ENTRA_ICON} />}
+          {view === 'signedDocuments' && <SignedDocuments member={currentMember} onOffice={(id) => { window.sessionStorage.setItem('workspace-office-return', id); setView('eoffice'); }} />}
+          {view === 'eoffice' && <EOffice key={currentMember.id} member={currentMember} entraIconUrl={ENTRA_ICON} onStateChange={async () => { const state = await loadWorkspaceState(getStoredSession()?.token); applyLoadedState(state, currentMember.id); }} />}
           {view === 'files' && <FilesPage member={currentMember} fileProjects={fileProjects} setFileProjects={setFileProjects} />}
           {view === 'teamAccess' && (currentMember.status === 'suspended' ? <Placeholder title="Teams Access" text="This account no longer has access to team channels." /> : <TeamAccessPage member={currentMember} invites={teamsInvites} updateMember={updateCurrentMember} />)}
           {view === 'benefits' && <Placeholder title="Benefits" text="We are working on integrating this feature into Workspace!" />}
@@ -3144,8 +3144,8 @@ function ExplanationRequestCard({ record, onSubmit }: { record: WorkRecord; onSu
   );
 }
 
-function SignedDocuments({ member }: { member: WorkspaceMember }) {
-  const signedDocuments = member.documents.filter((document) => document.signed && document.url);
+function SignedDocuments({ member, onOffice }: { member: WorkspaceMember; onOffice: (id:string) => void }) {
+  const signedDocuments = member.documents.filter((document) => document.signed && (document.url || document.officeDocumentId));
 
   return (
     <section className="rounded-xl border border-line bg-paper p-6 shadow-soft">
@@ -3154,7 +3154,7 @@ function SignedDocuments({ member }: { member: WorkspaceMember }) {
       <div className="mt-6 grid gap-3 sm:grid-cols-2">
         {signedDocuments.length ? (
           signedDocuments.map((document) => (
-            <a key={document.id} className="flex min-h-20 items-center gap-4 rounded-xl border border-line bg-mist p-4 transition hover:-translate-y-0.5" href={document.url} target="_blank" rel="noreferrer">
+            <a key={document.id} className="flex min-h-20 items-center gap-4 rounded-xl border border-line bg-mist p-4 transition hover:-translate-y-0.5" href={document.url || '#/eoffice'} target={document.officeDocumentId ? undefined : '_blank'} rel="noreferrer" onClick={(event) => { if (document.officeDocumentId) { event.preventDefault(); onOffice(document.officeDocumentId); } }}>
               <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-forest">
                 <FileText size={19} />
               </span>
@@ -4404,6 +4404,7 @@ function AdminDocumentsTab({ member, updateMember, onStartUpworkContract }: { me
   return (
     <div className="grid gap-6 rounded-xl border border-line bg-paper p-6 shadow-soft">
       <Section title="Onboarding">
+        <p className="text-sm text-zinc-500">Request new verified signatures in eOffice. The controls here retain existing archive records; completed eOffice signatures are managed by the server.</p>
         <div className="grid gap-4">
           <DocumentCheck title="NDA Signed" checked={member.onboarding.ndaSigned} url={member.onboarding.ndaUrl || nda?.url || ''} onChange={(checked, url) => updateOnboardingDocument('nda', checked, url)} />
           <DocumentCheck title="GDPR Signed" checked={member.onboarding.gdprSigned} url={member.onboarding.gdprUrl || gdpr?.url || ''} onChange={(checked, url) => updateOnboardingDocument('gdpr', checked, url)} />

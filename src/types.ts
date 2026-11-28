@@ -182,6 +182,8 @@ export type WorkRecord = {
 };
 
 export type MemberDocument = {
+  officeDocumentId?: string;
+  officeTemplate?: string;
   signingFields?: Array<{ id: string; label: string; required: boolean; type?: 'text' | 'email' | 'date'; value?: string }>;
   id: string;
   title: string;

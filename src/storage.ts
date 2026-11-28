@@ -267,8 +267,10 @@ export async function loginWorkspace(employmentId: string, password: string): Pr
   return { session: response.session, state: normalizeWorkspaceState(response.state), consentRequired: Boolean(response.consentRequired) };
 }
 
-export async function startEntraLogin(): Promise<void> {
+export async function startEntraLogin(force = false): Promise<void> {
   if (!supabase) throw new Error('Supabase is not configured.');
+  const previousWorkspaceSession = force ? window.localStorage.getItem('flat-reality-workspace-session') : null;
+  if (force) window.localStorage.removeItem('flat-reality-workspace-session');
   window.sessionStorage.setItem('flat-reality-workspace-entra-pending', '1');
   window.localStorage.setItem('flat-reality-workspace-entra-pending', '1');
   const redirectUrl = new URL(window.location.href);
@@ -278,10 +280,12 @@ export async function startEntraLogin(): Promise<void> {
     provider: 'azure',
     options: {
       scopes: 'email',
+      queryParams: force ? { prompt: 'login' } : undefined,
       redirectTo: redirectUrl.toString(),
     },
   });
   if (error) {
+    if (previousWorkspaceSession) window.localStorage.setItem('flat-reality-workspace-session', previousWorkspaceSession);
     window.sessionStorage.removeItem('flat-reality-workspace-entra-pending');
     window.localStorage.removeItem('flat-reality-workspace-entra-pending');
     throw error;

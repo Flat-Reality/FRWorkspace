@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { fileBase64, officeCommand } from './office-client';
 import {
   ArrowLeft,
   CalendarDays,
@@ -50,7 +51,7 @@ const daysBetween = (a: string, b: string) =>
       ) + 1
     : 0;
 
-export function OfficeRequests({ member }: { member: WorkspaceMember }) {
+export function OfficeRequests({ member, onSubmitted }: { member: WorkspaceMember; onSubmitted?: () => Promise<void> }) {
   const storageKey = `workspace-office-drafts:${member.id}`;
   const [drafts, setDrafts] = useState<Draft[]>(() => {
     try {
@@ -72,6 +73,21 @@ export function OfficeRequests({ member }: { member: WorkspaceMember }) {
   const [certificate, setCertificate] = useState<File | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [sending, setSending] = useState(false);
+  const [certificateConsent, setCertificateConsent] = useState(false);
+  async function submit() {
+    if(sending||!kind)return;
+    if(!start||(end&&end<start)||(kind!=='pause'&&!end)){setError('Choose a valid start and end date.');return;}
+    if(kind==='sick'&&(!certificate||!certificateConsent)){setError('Select a medical certificate and consent to confidential review.');return;}
+    setSending(true);setError('');setMessage('');
+    try {
+      await officeCommand('submit',{id,kind,start,end,note:kind==='pause'?note:'',certificateConsent,file:certificate?await fileBase64(certificate):undefined});
+      const next=drafts.filter(d=>d.id!==id);setDrafts(next);try{localStorage.setItem(storageKey,JSON.stringify(next));}catch{/* The server submission is already durable. */}
+      setKind(null);setCertificate(null);setMessage('Request submitted. Administrator notifications are queued for delivery. Your status changes only after approval.');
+      await onSubmitted?.();
+    }catch(e){setError(e instanceof Error?e.message:'Could not submit your request. Your form is preserved.');}
+    finally{setSending(false);}
+  }
   function open(next: Kind, draft?: Draft) {
     setKind(next);
     setId(draft?.id || crypto.randomUUID());
@@ -79,6 +95,7 @@ export function OfficeRequests({ member }: { member: WorkspaceMember }) {
     setEnd(draft?.end || "");
     setNote(draft?.note || "");
     setCertificate(null);
+    setCertificateConsent(false);
     setError("");
     setMessage("");
   }
@@ -123,6 +140,7 @@ export function OfficeRequests({ member }: { member: WorkspaceMember }) {
           health.
         </p>
       </div>
+      {!kind && message && <p role="status" className="rounded-lg bg-forest/10 p-4 text-sm text-forest">{message}</p>}
       <div className="grid gap-4 md:grid-cols-3">
         {(Object.keys(options) as Kind[]).map((key) => {
           const item = options[key];
@@ -291,8 +309,7 @@ export function OfficeRequests({ member }: { member: WorkspaceMember }) {
                   : "Open-ended period; return date to be confirmed."}
                 {kind === "mental" && days > 5 && (
                   <span className="mt-2 block text-amber-700">
-                    This period exceeds the annual allowance of 5 days. Adjust
-                    the dates before submission.
+                    Mental health allowance is 5 calendar days in each year. Requests spanning New Year are checked separately for each year.
                   </span>
                 )}
                 <span className="mt-1 block text-xs text-zinc-500">
@@ -334,11 +351,12 @@ export function OfficeRequests({ member }: { member: WorkspaceMember }) {
                 />
                 {certificate && (
                   <span className="text-xs text-zinc-500">
-                    Selected for this preview only. It has not been uploaded.
+                    The file will be uploaded privately when you submit. Only you and authorized administrators can access it.
                   </span>
                 )}
               </label>
             )}
+            {kind === 'sick' && <label className="flex gap-3 text-sm text-zinc-600"><input className="mt-1 accent-[#7F00FF]" type="checkbox" checked={certificateConsent} onChange={e=>setCertificateConsent(e.target.checked)} />I agree to confidential review of this medical certificate for my sick leave and coverage request. The file will not be attached to notification emails.</label>}
             {kind === "pause" && (
               <label className="grid gap-2 text-sm font-medium">
                 Message (optional)
@@ -355,9 +373,7 @@ export function OfficeRequests({ member }: { member: WorkspaceMember }) {
               </label>
             )}
             <div className="rounded-lg bg-mist p-4 text-sm text-zinc-600">
-              <strong>Submission is not available yet.</strong> You can save a
-              draft. Saving a draft does not change your account status or
-              notify an administrator.
+              Submission creates an eOffice request and notifies administrators. After approval, your account status will follow the approved dates. Saving a draft does not submit it.
             </div>
             {error && (
               <p role="alert" className="text-sm text-red-600">
@@ -372,6 +388,7 @@ export function OfficeRequests({ member }: { member: WorkspaceMember }) {
             <div className="flex flex-wrap gap-3">
               <button
                 type="submit"
+                disabled={sending}
                 className="inline-flex h-11 items-center gap-2 rounded-lg border border-forest px-4 text-sm font-semibold text-forest"
               >
                 <Save size={16} />
@@ -379,10 +396,11 @@ export function OfficeRequests({ member }: { member: WorkspaceMember }) {
               </button>
               <button
                 type="button"
-                disabled
-                className="h-11 cursor-not-allowed rounded-lg bg-forest px-5 text-sm font-semibold text-white opacity-40"
+                disabled={sending}
+                onClick={()=>void submit()}
+                className="h-11 rounded-lg bg-forest px-5 text-sm font-semibold text-white disabled:opacity-40"
               >
-                Submit for review
+                {sending?'Submitting…':'Submit for review'}
               </button>
             </div>
           </form>

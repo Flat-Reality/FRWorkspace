@@ -16,16 +16,20 @@ Deno.serve(async request => {
     const token = await db.rpc('get_workspace_sync_cron_token');
     if (token.error || !equal(request.headers.get('x-workspace-sync-token') || '', String(token.data || ''))) return json({ error: 'Unauthorized.' }, 401);
     const testOnly = (await request.json().catch(() => ({}))).testOnly === true;
+    if (!testOnly) {
+      const reconciled = await db.rpc('workspace_office_reconcile');
+      if (reconciled.error) throw reconciled.error;
+    }
     const settings = await db.from('workspace_email_settings').select('enabled').eq('id', true).maybeSingle();
     if (settings.error) throw settings.error;
-    if (!settings.data?.enabled && !testOnly) return json({ enabled: false });
+    const officeOnly = !settings.data?.enabled && !testOnly;
     const user = Deno.env.get('WORKSPACE_SMTP_USERNAME'), pass = Deno.env.get('WORKSPACE_SMTP_PASSWORD');
     if (!user || !pass) return json({ error: 'SMTP is not configured; no XP or emails processed.' }, 503);
-    if (!testOnly) {
+    if (!testOnly && !officeOnly) {
       const scheduled = await db.rpc('workspace_email_schedule');
       if (scheduled.error) throw scheduled.error;
     }
-    const claimed = testOnly ? await db.rpc('workspace_email_claim', { p_test_only: true }) : await db.rpc('workspace_email_claim');
+    const claimed = testOnly ? await db.rpc('workspace_email_claim', { p_test_only: true }) : officeOnly ? await db.rpc('workspace_office_mail_claim') : await db.rpc('workspace_email_claim');
     if (claimed.error) throw claimed.error;
     const transport = nodemailer.createTransport({ host: 'smtp.purelymail.com', port: 465, secure: true, auth: { user, pass }, connectionTimeout: 8000, greetingTimeout: 8000, socketTimeout: 12000, tls: { minVersion: 'TLSv1.2' } });
     let sent = 0;
@@ -33,7 +37,7 @@ Deno.serve(async request => {
       for (const row of claimed.data || []) {
         try {
           if (!validEmail(row.recipient)) throw new Error('Invalid recipient address.');
-          const { subject, html, text } = renderWorkspaceEmail(row.content);
+          const { subject, html, text } = renderWorkspaceEmail(row.content, Deno.env.get('WORKSPACE_PUBLIC_URL') || 'https://flat-reality.github.io/FRWorkspace/');
           await transport.sendMail({ from: { name: 'FLAT REALITY ENTERTAINMENT GROUP', address: 'hr@flatreality.eu' }, to: row.recipient, replyTo: 'hr@flatreality.eu', subject, html, text, messageId: `<${row.id}@workspace.flatreality.eu>`, headers: { 'Auto-Submitted': 'auto-generated', 'X-Auto-Response-Suppress': 'All' } });
           const saved = await db.from('workspace_email_queue').update({ status: 'sent', sent_at: new Date().toISOString(), last_error: null }).eq('id', row.id).eq('status', 'sending');
           if (saved.error) throw saved.error;
