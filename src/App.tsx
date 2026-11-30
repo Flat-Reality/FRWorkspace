@@ -75,6 +75,7 @@ import { TimesheetPage } from './Timesheet';
 import { EmailAdmin } from './EmailAdmin';
 import { useTimesheet } from './useTimesheet';
 import { isSupabaseConfigured } from './supabase';
+import { PaymentCenterPanel } from './PaymentCenterPanel';
 import { acceptPolicyDocuments, checkRecoveryOptions as checkRecoveryOptionsServer, completeEntraSetup, connectGitHub, connectSteam, connectUpwork, createUpworkContract, defaultWorkspaceState, disconnectGitHub, disconnectSteam, disconnectUpwork, getEntraAvatar, getEntraDevices, getEntraWorkspaceLogin, getGitHubSnapshot, getPolicyStatus, getRetainerSnapshot, getSteamSnapshot, getUpworkSnapshot, impersonateWorkspaceMember, listWorkspaceAuditLogs, loadWorkspaceState, loginWorkspace, recoverWorkspacePassword, resetWorkspacePassword, saveRetainerOffering, saveWorkspaceState, signOutEntra, startEntraLogin, unenrollWorkspaceMember, updateRetainerInquiry } from './storage';
 import type { WorkspaceSession } from './storage';
 import type {
@@ -4341,7 +4342,7 @@ function AdminPaymentsTab({ member, upwork, updateMember }: { member: WorkspaceM
   const activeUpworkContract = isUpworkContract(member) && upwork.contracts.some((contract) => contract.status === 'Active');
 
   return (
-    <div className="grid gap-6 rounded-xl border border-line bg-paper p-6 shadow-soft">
+    <div className="grid gap-6 rounded-xl border border-line bg-paper p-6 shadow-soft"><PaymentCenterPanel workspaceId={member.id} />
       <div className="grid gap-4 md:grid-cols-2">
         {!activeUpworkContract && <Field label="IBAN" value={member.iban} onChange={(value) => updateMember({ iban: value })} />}
         <Field label="Withheld Balance (€)" type="number" value={member.withheldBalance} onChange={(value) => updateMember({ withheldBalance: Number(value) })} />
