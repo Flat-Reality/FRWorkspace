@@ -3,6 +3,7 @@ function assert(condition: unknown, message = 'Assertion failed') { if (!conditi
 Deno.test('every template renders accessible HTML and plain text with the approved sender footer', () => {
   for (const kind of mailKinds) {
     const rendered = renderWorkspaceEmail({ kind, name: '<script>alert(1)</script>', period: '2026-10', xp: 50, totalXp: 250, hours: 42 });
+    if (kind === 'partnership_terminated') { assert(!rendered.html.includes('<img')); assert(rendered.text.endsWith('Flat Reality Team')); assert(rendered.text.includes('legal@flatreality.eu')); continue; }
     assert(rendered.html.includes('Flat Reality Workspace'));
     assert(rendered.html.includes('FLAT REALITY ENTERTAINMENT GROUP'));
     assert(!rendered.html.includes('<script>'));

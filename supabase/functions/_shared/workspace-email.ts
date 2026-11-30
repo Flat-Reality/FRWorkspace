@@ -1,7 +1,8 @@
-export const mailKinds = ['explanation_request', 'strike', 'pause_approved', 'sick_pay_approved', 'mental_health_approved', 'sabbatical_approved', 'monthly_summary', 'onboarding_reminder', 'announcement', 'office_request_submitted','office_request_received','office_request_decision','office_signature_requested','office_document_review','office_document_completed'] as const;
+export const mailKinds = ['partnership_terminated', 'explanation_request', 'strike', 'pause_approved', 'sick_pay_approved', 'mental_health_approved', 'sabbatical_approved', 'monthly_summary', 'onboarding_reminder', 'announcement', 'office_request_submitted','office_request_received','office_request_decision','office_signature_requested','office_document_review','office_document_completed'] as const;
 export type MailKind = typeof mailKinds[number];
 export type EmailContent = { kind: MailKind; name?: string; title?: string; message?: string; until?: string; period?: string; hours?: number; xp?: number; totalXp?: number };
 export const mailLabels: Record<MailKind, string> = {
+  partnership_terminated: 'Notice of Termination of Partnership',
   office_request_submitted:'A request needs review', office_request_received:'Your request has been received', office_request_decision:'Your request was updated', office_signature_requested:'A document needs your signature', office_document_review:'A signed document needs review', office_document_completed:'Your document is fully signed',
   explanation_request: 'Request for explanation', strike: 'Work record update', pause_approved: 'Your pause is approved',
   sick_pay_approved: 'Your sick pay is approved', mental_health_approved: 'Your mental health days are approved',
@@ -9,6 +10,7 @@ export const mailLabels: Record<MailKind, string> = {
   onboarding_reminder: 'Complete your onboarding', announcement: 'Workspace announcement',
 };
 const banners: Record<MailKind, string> = {
+  partnership_terminated: '',
   office_request_submitted:'time-off', office_request_received:'time-off', office_request_decision:'time-off', office_signature_requested:'onboarding', office_document_review:'onboarding', office_document_completed:'onboarding',
   explanation_request: 'explanation', strike: 'strike', pause_approved: 'time-off', sick_pay_approved: 'sick-pay',
   mental_health_approved: 'time-off', sabbatical_approved: 'time-off', monthly_summary: 'monthly', onboarding_reminder: 'onboarding', announcement: '',
@@ -22,9 +24,15 @@ export function validEmail(value: unknown): value is string {
 export function renderWorkspaceEmail(content: EmailContent, baseUrl = 'https://workspace.flatreality.eu') {
   const base = new URL(baseUrl);
   if (base.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) throw new Error('Workspace URL must use HTTPS.');
+  if (content.kind === 'partnership_terminated') {
+    const subject = 'Notice of Termination of Partnership';
+    const text = 'This is to notify you that your partnership with Flat Reality has ended.\n\nFor a limited period, you may continue to sign in to your Workspace account to download your signed documents and access additional information.\n\nFor questions regarding royalties, payments or documents, contact legal@flatreality.eu.\n\nFlat Reality Team';
+    return { subject, text, html: '<html lang="en"><body style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6">' + text.split('\n\n').map(p => '<p>' + escapeHtml(p) + '</p>').join('') + '</body></html>' };
+  }
   const title = content.title || mailLabels[content.kind];
   const greeting = `Hi ${content.name || 'there'},`;
   const copy: Record<MailKind, string> = {
+    partnership_terminated: '',
     office_request_submitted:'An eOffice request is awaiting your review.', office_request_received:'Your eOffice request is awaiting administrator review.', office_request_decision:'An administrator has updated your eOffice request.', office_signature_requested:'Read and sign your prepared document in eOffice.', office_document_review:'A participant has signed a document. Your review and company signature are required.', office_document_completed:'Both signatures are recorded. Download the completed document from eOffice.',
     explanation_request: 'HR has requested an explanation. Please open your Work Records in Workspace to review the request and submit your response.',
     strike: 'A strike has been added to your Work Records. Open Workspace to review the details. If you have questions, contact HR.',
