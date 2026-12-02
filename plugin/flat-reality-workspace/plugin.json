@@ -1,0 +1,33 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "flat-reality-workspace",
+  "version": "1.1.1",
+  "description": "Ask Flat Reality Workspace about its guide, documents, profile, LevelUp, finances and time away.",
+  "author": {
+    "name": "Flat Reality"
+  },
+  "extensions": {
+    "com.openai": {
+      "apps": "./.app.json",
+      "interface": {
+        "displayName": "Flat Reality Workspace",
+        "shortDescription": "Docs, LevelUp and time away",
+        "longDescription": "In ChatGPT, ask about the Workspace Guide, shared library, signed documents, your profile, LevelUp, badges, payouts and royalties. Check your schedule or request history. You can update your preferred name or portfolio and request a Pause or unpaid Mental Health Days for administrator review. Ask “What can you do?” for examples and connect with Microsoft for account data.",
+        "developerName": "Flat Reality",
+        "category": "Productivity",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "defaultPrompt": [
+          "What can Flat Reality Workspace do?",
+          "Which agreements have I signed?",
+          "Show my LevelUp and badges"
+        ],
+        "brandColor": "#000000",
+        "logo": "./assets/flat-reality.png",
+        "composerIcon": "./assets/flat-reality.png"
+      }
+    }
+  }
+}
