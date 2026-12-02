@@ -1,6 +1,10 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 import { timesheetAction } from './timesheet-store.ts';
 import { emailAdmin } from './email-admin.ts';
+import { officeAction } from './office.ts';
+import { chatgptMcp } from './chatgpt-mcp.ts';
+import { chatgptOAuth, finishChatgptAuthorization } from './chatgpt-oauth.ts';
+import type { WorkspaceState as ChatgptState } from '../_shared/workspace-types.ts';
 import type { TimeCommand } from '../_shared/timesheet.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
@@ -89,8 +93,8 @@ type WorkspaceState = {
   rewards: unknown[];
   guidePages: unknown[];
   workRecords: Array<Record<string, unknown> & { id: string; memberId: string; type: string; explanationText?: string; explanationSubmittedAt?: string }>;
-  scheduleShifts: Array<Record<string, unknown> & { memberId: string }>;
-  scheduleCompletions: Array<Record<string, unknown> & { memberId: string }>;
+  scheduleShifts: Array<Record<string, unknown> & { id: string; memberId: string }>;
+  scheduleCompletions: Array<Record<string, unknown> & { id: string; memberId: string }>;
   fileProjects: Array<Record<string, unknown> & { id: string; resources?: Array<Record<string, unknown> & { id: string }> }>;
   teamsInvites?: Array<{ id: string; title: string; url: string; audience: 'all' | 'core' | 'targeted'; projects: string[]; memberIds: string[] }>;
 };
@@ -357,7 +361,7 @@ async function syncMemberAccessGroups(member: WorkspaceMember, groups: AccessGro
   return warnings;
 }
 
-async function syncGitHubAccess(memberIds: string[], removedMemberIds: string[] = []) {
+async function syncGitHubAccess(memberIds: string[], removedMemberIds: string[] = []): Promise<string[]> {
   if (!memberIds.length && !removedMemberIds.length) return [] as string[];
   const response = await fetch(`${SUPABASE_URL}/functions/v1/github-integration`, {
     method: 'POST',
@@ -486,7 +490,7 @@ async function reconcileAccessFromEntra(_state: WorkspaceState, actor: Workspace
 
 async function syncMemberToEntra(member: WorkspaceMember) {
   const userId = String(member.entraObjectId || member.entraEmail || '').trim();
-  if (!userId || !isAllowedEntraEmail(member.entraEmail || '')) return;
+  if (!userId || !isAllowedEntraEmail(member.entraEmail || '')) return [];
   const token = await getGraphAccessToken();
   const mapped = entraComparable(member);
   const { extensions, ...nativeFields } = mapped;
@@ -795,7 +799,7 @@ async function actorFromToken(token: string) {
   await supabase.from('workspace_sessions').update({ last_activity_at: now.toISOString(), idle_expires_at: nextIdle }).eq('token_hash', tokenHash);
   const state = await loadState();
   const actor = state.members.find((member) => member.id === data.member_id);
-  return actor && (actor.status !== 'suspended' || (data.auth_method === 'legacy' && canUseSuspendedLegacy(actor))) ? { actor, state } : null;
+  return actor && (actor.status !== 'suspended' || (data.auth_method === 'legacy' && canUseSuspendedLegacy(actor))) ? { actor, state, authMethod: data.auth_method } : null;
 }
 
 function canUseSuspendedLegacy(member: WorkspaceMember) {
@@ -952,6 +956,22 @@ async function retainerSnapshot(state: WorkspaceState) {
 }
 
 Deno.serve(async (request) => {
+  const path = new URL(request.url).pathname.match(/\/workspace-api(\/.*)$/)?.[1];
+  if (path === '/mcp' || path?.startsWith('/oauth/')) {
+    const api = SUPABASE_URL + '/functions/v1/workspace-api';
+    try {
+      if (path !== '/mcp') return await chatgptOAuth(request, supabase, api, path);
+      return await chatgptMcp(request, supabase, api, async (memberId, entraId) => {
+        const state = await loadState() as unknown as ChatgptState;
+        const actor = state.members.find(member => member.id === memberId);
+        if (!actor?.entraObjectId || actor.entraObjectId !== entraId || !actor.entraSetupCompleted || actor.status === 'suspended' || !await hasPolicyAcceptance(actor.id)) return null;
+        return { actor, state };
+      });
+    } catch (error) {
+      console.error('Flat Reality Workspace integration failed', error instanceof Error ? error.message : 'database error');
+      return Response.json({ error: 'Workspace integration temporarily unavailable.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+    }
+  }
   if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
 
@@ -1057,7 +1077,7 @@ Deno.serve(async (request) => {
             ?? userMetadata.provider_id
             ?? identityData.sub
             ?? userMetadata.sub
-            ?? azureIdentity?.provider_id
+            ?? (azureIdentity as { provider_id?: string } | undefined)?.provider_id
             ?? '',
         ).trim();
       }
@@ -1147,6 +1167,22 @@ Deno.serve(async (request) => {
       return json({ error: 'Only limited profile access is available for this account.' }, 403);
     }
 
+    if (action === 'chatgpt_authorize' || action === 'chatgpt_disconnect') {
+      if (context.authMethod !== 'entra' || !context.actor.entraObjectId || !context.actor.entraSetupCompleted) {
+        return json({ error: 'Sign in with your linked Microsoft account to connect ChatGPT.' }, 403);
+      }
+      if (action === 'chatgpt_disconnect') {
+        const disconnected = await supabase.from('workspace_chatgpt_grants').delete().eq('member_id', context.actor.id);
+        if (disconnected.error) throw disconnected.error;
+        return json({ ok: true });
+      }
+      return json(await finishChatgptAuthorization(supabase, SUPABASE_URL + '/functions/v1/workspace-api', context.actor.id, context.actor.entraObjectId, body.query, body.decision));
+    }
+    if (action === 'office') {
+      try { return json(await officeAction(supabase, context.actor, context.state.members, body)); }
+      catch (error) { return json({ error: error instanceof Error ? error.message : 'eOffice request failed.' }, 400); }
+    }
+
     if (action === 'email') {
       if (!context.actor.isAdmin) return json({ error: 'Administrator access is required.' }, 403);
       const result = await emailAdmin(supabase, context.actor, context.state.members, body);
@@ -1194,7 +1230,7 @@ Deno.serve(async (request) => {
       if (!canManageRetainers(context.actor)) return json({ error: 'Admin or Operations access is required.' }, 403);
       const inquiryId = String(body.inquiryId ?? '');
       const status = String(body.status ?? '');
-      const assigneeIds = Array.isArray(body.assigneeIds) ? [...new Set(body.assigneeIds.map(String))] : [];
+      const assigneeIds = Array.isArray(body.assigneeIds) ? [...new Set<string>(body.assigneeIds.map(String))] : [];
       if (!inquiryId || !retainerStatuses.has(status)) return json({ error: 'A valid inquiry and status are required.' }, 400);
       const allowedIds = new Set(context.state.members.filter((member) => member.benefitPrograms?.includes('FR Partners')).map((member) => member.id));
       if (assigneeIds.some((id) => !allowedIds.has(id))) return json({ error: 'Only Partners™ members can be assigned.' }, 400);
@@ -1286,6 +1322,9 @@ Deno.serve(async (request) => {
     }
 
     if (action === 'load') {
+      const reconciledOffice = await supabase.rpc('workspace_office_reconcile');
+      if (reconciledOffice.error) throw reconciledOffice.error;
+      context.state = await loadState();
       const state = await touchMemberLastSeen(context.state, context.actor.id);
       const actor = state.members.find((member) => member.id === context.actor.id) ?? context.actor;
       return json({ state: scrubState(state, actor) });
