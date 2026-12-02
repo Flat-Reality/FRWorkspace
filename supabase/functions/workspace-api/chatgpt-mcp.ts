@@ -6,7 +6,7 @@ import type { WorkspaceMember, WorkspaceState } from '../_shared/workspace-types
 import { completedServiceYears } from '../_shared/tenure.ts';
 import { collectorBadges } from '../_shared/collector-badges.ts';
 import { timeAwayPolicy, timeAwayPaymentReporting } from '../_shared/time-away-policy.ts';
-import { authChallenge, issuer, verifyChatgptAccess } from './chatgpt-oauth.ts';
+import { authChallenge, workspaceUrl, verifyChatgptAccess } from './chatgpt-oauth.ts';
 
 type Data = Pick<WorkspaceState, 'levels' | 'rewards' | 'guidePages' | 'fileProjects' | 'workRecords' | 'scheduleShifts' | 'scheduleCompletions'> & {
   members: WorkspaceMember[];
@@ -25,7 +25,7 @@ function result(data: Record<string, unknown>) {
 }
 
 function link(path = '') {
-  return new URL(path, issuer).href;
+  return new URL(path, workspaceUrl).href;
 }
 
 function visibleProfile(member: WorkspaceMember) {

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 
-export const issuer = 'https://workspace.flatreality.eu';
+export const workspaceUrl = 'https://workspace.flatreality.eu';
 const clientId = 'https://chatgpt.com/oauth/client.json';
 const redirectUri = 'https://chatgpt.com/connector_platform_oauth_redirect';
 const scope = 'workspace';
@@ -41,7 +41,7 @@ export async function finishChatgptAuthorization(db: SupabaseClient, api: string
   const input = authorization(new URLSearchParams(query), api);
   if (!input) throw new Error('Invalid connection request.');
   const redirect = new URL(redirectUri);
-  redirect.searchParams.set('iss', issuer);
+  redirect.searchParams.set('iss', mcpResource(api));
   redirect.searchParams.set('state', input.state);
   if (decision === 'deny') {
     redirect.searchParams.set('error', 'access_denied');
@@ -69,12 +69,19 @@ export async function verifyChatgptAccess(db: SupabaseClient, token: string) {
 
 export async function chatgptOAuth(request: Request, db: SupabaseClient, api: string, path: string) {
   const url = new URL(request.url);
-  if (request.method === 'GET' && path === '/oauth/resource') {
-    return response({ resource: mcpResource(api), authorization_servers: [issuer], scopes_supported: [scope], bearer_methods_supported: ['header'] });
+  if (request.method === 'GET' && ['/oauth/resource', '/mcp/.well-known/oauth-protected-resource'].includes(path)) {
+    return response({ resource: mcpResource(api), authorization_servers: [mcpResource(api)], scopes_supported: [scope], bearer_methods_supported: ['header'] });
+  }
+  if (request.method === 'GET' && path === '/mcp/.well-known/oauth-authorization-server') {
+    return response({ issuer: mcpResource(api), authorization_endpoint: api + '/oauth/authorize', token_endpoint: api + '/oauth/token',
+      revocation_endpoint: api + '/oauth/revoke', authorization_response_iss_parameter_supported: true,
+      client_id_metadata_document_supported: true, token_endpoint_auth_methods_supported: ['none'],
+      revocation_endpoint_auth_methods_supported: ['none'], code_challenge_methods_supported: ['S256'],
+      response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], scopes_supported: [scope] });
   }
   if (request.method === 'GET' && path === '/oauth/authorize') {
     if (!authorization(url.searchParams, api)) return response({ error: 'invalid_request' }, 400);
-    const consent = new URL(issuer);
+    const consent = new URL(workspaceUrl);
     consent.searchParams.set('connect_chatgpt', url.searchParams.toString());
     return new Response(null, { status: 303, headers: { Location: consent.href, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
   }

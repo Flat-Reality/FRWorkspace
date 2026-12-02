@@ -957,7 +957,7 @@ async function retainerSnapshot(state: WorkspaceState) {
 
 Deno.serve(async (request) => {
   const path = new URL(request.url).pathname.match(/\/workspace-api(\/.*)$/)?.[1];
-  if (path === '/mcp' || path?.startsWith('/oauth/')) {
+  if (path === '/mcp' || path?.startsWith('/oauth/') || path?.startsWith('/mcp/.well-known/')) {
     const api = SUPABASE_URL + '/functions/v1/workspace-api';
     try {
       if (path !== '/mcp') return await chatgptOAuth(request, supabase, api, path);
