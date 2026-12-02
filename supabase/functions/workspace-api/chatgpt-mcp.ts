@@ -80,6 +80,9 @@ export async function chatgptMcp(
   getActor: (memberId: string, entraId: string) => Promise<{ actor: WorkspaceMember; state: Data } | null>,
 ) {
   if (request.headers.has('origin') && request.headers.get('origin') !== 'https://chatgpt.com') return new Response(null, { status: 403 });
+  if (['GET', 'HEAD'].includes(request.method) && !request.headers.has('Authorization')) {
+    return new Response(null, { status: 401, headers: { 'WWW-Authenticate': authChallenge(api), 'Cache-Control': 'no-store' } });
+  }
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) return new Response(null, { status: 415 });
   const raw = await request.text();
