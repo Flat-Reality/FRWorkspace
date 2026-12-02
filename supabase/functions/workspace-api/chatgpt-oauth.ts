@@ -36,18 +36,65 @@ function authorization(params: URLSearchParams, api: string) {
   return { challenge, state };
 }
 
-export async function finishChatgptAuthorization(db: SupabaseClient, api: string, memberId: string, entraId: string, query: unknown, decision: unknown) {
-  if (typeof query !== 'string' || query.length > 5000 || !['approve', 'deny'].includes(String(decision))) throw new Error('Invalid connection request.');
-  const input = authorization(new URLSearchParams(query), api);
-  if (!input) throw new Error('Invalid connection request.');
-  const redirect = new URL(redirectUri);
-  redirect.searchParams.set('iss', mcpResource(api));
-  redirect.searchParams.set('state', input.state);
-  if (decision === 'deny') {
-    redirect.searchParams.set('error', 'access_denied');
-    return { redirect: redirect.href };
-  }
+type Authorization = NonNullable<ReturnType<typeof authorization>>;
+type MicrosoftLogin = {
+  supabaseUrl: string;
+  publishableKey: string;
+  secret: string;
+  workspaceMember: (token: string) => Promise<{ id: string; entraId: string } | null>;
+};
+type LoginAttempt = Authorization & { verifier: string; deadline: number };
+const microsoftCallback = '/oauth/microsoft/callback';
+const cookieName = '__Host-fr-chatgpt-login';
+const loginWindow = 10 * 60;
 
+function callback(api: string, state: string, result: Record<string, string>) {
+  const redirect = new URL(redirectUri);
+  redirect.search = new URLSearchParams({ ...result, iss: mcpResource(api), state }).toString();
+  return redirect.href;
+}
+
+function redirect(location: string, cookie: string) {
+  return new Response(null, { status: 303, headers: {
+    Location: location, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Set-Cookie': cookie,
+  } });
+}
+
+function loginCookie(value: string, seconds: number) {
+  return `${cookieName}=${value}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=Lax`;
+}
+
+function decode(value: string) {
+  return Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')), char => char.charCodeAt(0));
+}
+
+async function loginKey(secret: string) {
+  const key = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('fr-workspace-chatgpt-microsoft:v1:' + secret));
+  return await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+async function seal(attempt: LoginAttempt, secret: string) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = new TextEncoder().encode(JSON.stringify(attempt));
+  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await loginKey(secret), data);
+  return encode(iv) + '.' + encode(new Uint8Array(encrypted));
+}
+
+async function unseal(request: Request, secret: string): Promise<LoginAttempt | null> {
+  const item = (request.headers.get('Cookie') || '').split(';').map(value => value.trim()).find(value => value.startsWith(cookieName + '='));
+  if (!item || item.length > 3700) return null;
+  try {
+    const [iv, encrypted, extra] = item.slice(cookieName.length + 1).split('.');
+    if (!iv || !encrypted || extra !== undefined) return null;
+    const data = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: decode(iv) }, await loginKey(secret), decode(encrypted));
+    const attempt = JSON.parse(new TextDecoder().decode(data)) as LoginAttempt;
+    return attempt.deadline > Date.now() ? attempt : null;
+  } catch {
+    return null;
+  }
+}
+
+async function issueCode(db: SupabaseClient, api: string, memberId: string, entraId: string, input: Authorization) {
   const expired = await db.from('workspace_chatgpt_grants').delete().eq('member_id', memberId).lt('expires_at', new Date().toISOString());
   if (expired.error) throw expired.error;
   const code = random();
@@ -55,8 +102,7 @@ export async function finishChatgptAuthorization(db: SupabaseClient, api: string
     member_id: memberId, entra_id: entraId, token_hash: await digest(code), grant_type: 'code', challenge: input.challenge, expires_at: expires(codeSeconds),
   });
   if (saved.error) throw saved.error;
-  redirect.searchParams.set('code', code);
-  return { redirect: redirect.href };
+  return callback(api, input.state, { code });
 }
 
 export async function verifyChatgptAccess(db: SupabaseClient, token: string) {
@@ -67,7 +113,7 @@ export async function verifyChatgptAccess(db: SupabaseClient, token: string) {
   return result.data as { member_id: string; entra_id: string } | null;
 }
 
-export async function chatgptOAuth(request: Request, db: SupabaseClient, api: string, path: string) {
+export async function chatgptOAuth(request: Request, db: SupabaseClient, api: string, path: string, microsoft: MicrosoftLogin) {
   const url = new URL(request.url);
   if (request.method === 'GET' && ['/oauth/resource', '/mcp/.well-known/oauth-protected-resource'].includes(path)) {
     return response({ resource: mcpResource(api), authorization_servers: [mcpResource(api)], scopes_supported: [scope], bearer_methods_supported: ['header'] });
@@ -80,10 +126,35 @@ export async function chatgptOAuth(request: Request, db: SupabaseClient, api: st
       response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], scopes_supported: [scope] });
   }
   if (request.method === 'GET' && path === '/oauth/authorize') {
-    if (!authorization(url.searchParams, api)) return response({ error: 'invalid_request' }, 400);
-    const consent = new URL(workspaceUrl);
-    consent.searchParams.set('connect_chatgpt', url.searchParams.toString());
-    return new Response(null, { status: 303, headers: { Location: consent.href, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+    const input = authorization(url.searchParams, api);
+    if (!input || url.search.length > 6000) return response({ error: 'invalid_request' }, 400);
+    const verifier = random();
+    const pending = await seal({ ...input, verifier, deadline: Date.now() + loginWindow * 1000 }, microsoft.secret);
+    const signIn = new URL('/auth/v1/authorize', microsoft.supabaseUrl);
+    signIn.search = new URLSearchParams({
+      provider: 'azure', redirect_to: api + microsoftCallback, scopes: 'email',
+      code_challenge: await digest(verifier), code_challenge_method: 's256', prompt: 'select_account',
+    }).toString();
+    return redirect(signIn.href, loginCookie(pending, loginWindow));
+  }
+  if (request.method === 'GET' && path === microsoftCallback) {
+    const attempt = await unseal(request, microsoft.secret);
+    if (!attempt) return response({ error: 'login_expired', message: 'Return to ChatGPT and start the connection again.' }, 400);
+    const deleted = loginCookie('', 0);
+    const reject = (error_description: string) => redirect(callback(api, attempt.state, { error: 'access_denied', error_description }), deleted);
+    const authCode = url.searchParams.get('code');
+    if (!authCode || authCode.length > 256 || url.searchParams.has('error')) return reject('Microsoft sign-in was cancelled or failed.');
+
+    const exchange = await fetch(new URL('/auth/v1/token?grant_type=pkce', microsoft.supabaseUrl), {
+      method: 'POST', headers: { apikey: microsoft.publishableKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ auth_code: authCode, code_verifier: attempt.verifier }), redirect: 'error',
+    });
+    if (!exchange.ok) return reject('Microsoft sign-in expired. Start the connection again.');
+    const { access_token: token } = await exchange.json();
+    const member = typeof token === 'string' ? await microsoft.workspaceMember(token) : null;
+    if (!member) return reject('Use an active Flat Reality Microsoft account that is already linked to Workspace and has accepted its policies.');
+    const target = await issueCode(db, api, member.id, member.entraId, attempt);
+    return redirect(target, deleted);
   }
   if (request.method !== 'POST' || !['/oauth/token', '/oauth/revoke'].includes(path)) return response({ error: 'not_found' }, 404);
   if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/x-www-form-urlencoded')) return response({ error: 'invalid_request' }, 400);

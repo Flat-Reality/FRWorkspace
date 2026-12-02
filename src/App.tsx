@@ -1,4 +1,4 @@
-import { ChatgptConnection, ChatgptConsent, pendingChatgptConsent } from './ChatgptConsent';
+import { ChatgptConnection } from './ChatgptConnection';
 import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties, Dispatch, FormEvent, ReactNode, SetStateAction } from 'react';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
@@ -722,7 +722,6 @@ export default function App() {
   const [isCompletingEntraSetup, setIsCompletingEntraSetup] = useState(false);
   const [hasRememberedEntra, setHasRememberedEntra] = useState(() => window.localStorage.getItem(ENTRA_REMEMBERED_KEY) === '1');
   const [showLegacyLogin, setShowLegacyLogin] = useState(false);
-  const [chatgptConsent, setChatgptConsent] = useState(pendingChatgptConsent);
   const [view, setView] = useState<View>(() => window.location.hash.startsWith('#/eoffice') ? 'eoffice' : window.location.hash.startsWith('#/hr') ? 'admin' : 'dashboard');
   const [profileTab, setProfileTab] = useState<ProfileTab>('profile');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
@@ -1276,15 +1275,6 @@ export default function App() {
         </div>
       </main>
     );
-  }
-
-  if (chatgptConsent && !entraSetupStage && !entraSetupMemberId) {
-    return <ChatgptConsent query={chatgptConsent} session={getStoredSession()} name={displayName(currentMember)} onClose={() => {
-      const url = new URL(location.href);
-      url.searchParams.delete('connect_chatgpt');
-      history.replaceState(null, '', url);
-      setChatgptConsent(null);
-    }} />;
   }
 
   return (

@@ -3,7 +3,7 @@ import { timesheetAction } from './timesheet-store.ts';
 import { emailAdmin } from './email-admin.ts';
 import { officeAction } from './office.ts';
 import { chatgptMcp } from './chatgpt-mcp.ts';
-import { chatgptOAuth, finishChatgptAuthorization } from './chatgpt-oauth.ts';
+import { chatgptOAuth } from './chatgpt-oauth.ts';
 import type { WorkspaceState as ChatgptState } from '../_shared/workspace-types.ts';
 import type { TimeCommand } from '../_shared/timesheet.ts';
 
@@ -955,12 +955,39 @@ async function retainerSnapshot(state: WorkspaceState) {
   };
 }
 
+async function workspaceMemberForMicrosoft(accessToken: string) {
+  const { data, error } = await supabase.auth.getUser(accessToken);
+  const user = data?.user;
+  const identity = user?.identities?.find(item => item.provider === 'azure');
+  const claims = identity?.identity_data;
+  const email = normalizeEmail(claims?.email);
+  if (error || !identity || claims?.email_verified !== true || email !== normalizeEmail(user?.email) || !isAllowedEntraEmail(email)) return null;
+
+  const state = await loadState();
+  const candidates = state.members.filter(member => normalizeEmail(member.entraEmail) === email &&
+    member.entraSetupCompleted && member.entraObjectId && member.status !== 'suspended');
+  if (candidates.length !== 1) return null;
+  const [member] = candidates;
+  const graphToken = await getGraphAccessToken();
+  const graph = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(member.entraObjectId!)}?$select=id,mail,userPrincipalName,accountEnabled`, {
+    headers: { Authorization: `Bearer ${graphToken}` },
+  });
+  if (!graph.ok) return null;
+  const verified = await graph.json();
+  if (verified.id !== member.entraObjectId || verified.accountEnabled !== true ||
+      ![verified.mail, verified.userPrincipalName].map(normalizeEmail).includes(email) || !await hasPolicyAcceptance(member.id)) return null;
+  return { id: member.id, entraId: verified.id as string };
+}
+
 Deno.serve(async (request) => {
   const path = new URL(request.url).pathname.match(/\/workspace-api(\/.*)$/)?.[1];
   if (path === '/mcp' || path?.startsWith('/oauth/') || path?.startsWith('/mcp/.well-known/')) {
     const api = SUPABASE_URL + '/functions/v1/workspace-api';
     try {
-      if (path !== '/mcp') return await chatgptOAuth(request, supabase, api, path);
+      if (path !== '/mcp') return await chatgptOAuth(request, supabase, api, path, {
+        supabaseUrl: SUPABASE_URL, publishableKey: Deno.env.get('SUPABASE_ANON_KEY') || '', secret: SERVICE_ROLE_KEY,
+        workspaceMember: workspaceMemberForMicrosoft,
+      });
       return await chatgptMcp(request, supabase, api, async (memberId, entraId) => {
         const state = await loadState() as unknown as ChatgptState;
         const actor = state.members.find(member => member.id === memberId);
@@ -1167,16 +1194,13 @@ Deno.serve(async (request) => {
       return json({ error: 'Only limited profile access is available for this account.' }, 403);
     }
 
-    if (action === 'chatgpt_authorize' || action === 'chatgpt_disconnect') {
+    if (action === 'chatgpt_disconnect') {
       if (context.authMethod !== 'entra' || !context.actor.entraObjectId || !context.actor.entraSetupCompleted) {
-        return json({ error: 'Sign in with your linked Microsoft account to connect ChatGPT.' }, 403);
+        return json({ error: 'Sign in with your linked Microsoft account to disconnect ChatGPT.' }, 403);
       }
-      if (action === 'chatgpt_disconnect') {
-        const disconnected = await supabase.from('workspace_chatgpt_grants').delete().eq('member_id', context.actor.id);
-        if (disconnected.error) throw disconnected.error;
-        return json({ ok: true });
-      }
-      return json(await finishChatgptAuthorization(supabase, SUPABASE_URL + '/functions/v1/workspace-api', context.actor.id, context.actor.entraObjectId, body.query, body.decision));
+      const disconnected = await supabase.from('workspace_chatgpt_grants').delete().eq('member_id', context.actor.id);
+      if (disconnected.error) throw disconnected.error;
+      return json({ ok: true });
     }
     if (action === 'office') {
       try { return json(await officeAction(supabase, context.actor, context.state.members, body)); }
