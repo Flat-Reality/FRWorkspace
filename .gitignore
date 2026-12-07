@@ -9,3 +9,6 @@ work/npm-cache
 outputs/timesheet/
 work/email-tools/
 outputs/email/
+outputs/eoffice/
+resources/office-templates/
+supabase/functions/_shared/office-assets.ts

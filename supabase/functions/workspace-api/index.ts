@@ -2,6 +2,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 import { timesheetAction } from './timesheet-store.ts';
 import { emailAdmin } from './email-admin.ts';
 import { officeAction } from './office.ts';
+import { officeDocuments } from './office-documents.ts';
 import { chatgptMcp } from './chatgpt-mcp.ts';
 import { chatgptOAuth } from './chatgpt-oauth.ts';
 import type { WorkspaceState as ChatgptState } from '../_shared/workspace-types.ts';
@@ -1229,6 +1230,24 @@ Deno.serve(async (request) => {
       const { result, status } = await partnerOnboarding(supabase, context.actor, context.state.members, body);
       return json(result, status);
     }
+    if (action === 'office_documents') {
+      if (context.authMethod !== 'entra') return json({ error: 'Sign in with Microsoft Entra ID to open document requests.' }, 403);
+      try {
+        return json(await officeDocuments(supabase, context.actor, context.state, body, request.headers.get('Authorization') || '', async (token, actor) => {
+          const { data } = await supabase.auth.getUser(token);
+          const signedIn = Date.parse(data?.user?.last_sign_in_at || '');
+          if (!Number.isFinite(signedIn) || signedIn > Date.now() + 30_000 || Date.now() - signedIn > 600_000) {
+            throw new Error('Sign in again with Microsoft Entra ID before signing this document.');
+          }
+          const verified = await workspaceMemberForMicrosoft(token);
+          if (!verified || verified.id !== actor.id || verified.entraId !== actor.entraObjectId) throw new Error('Sign in with your linked Microsoft account.');
+          return { id: verified.entraId, email: actor.entraEmail || '' };
+        }));
+      } catch (error) {
+        return json({error: error instanceof Error ? error.message : 'Document request failed. Try again.'}, 400);
+      }
+    }
+
     if (action === 'office') {
       try { return json(await officeAction(supabase, context.actor, context.state.members, body)); }
       catch (error) { return json({ error: error instanceof Error ? error.message : 'eOffice request failed.' }, 400); }

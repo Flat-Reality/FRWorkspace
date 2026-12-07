@@ -71,6 +71,7 @@ import { benefitProgramOptions, collectorBadges, emptyMember, initialFileProject
 import { completedServiceYears } from './tenure';
 import { SeasonalIcon } from './SeasonalTheme';
 import { callWorkspaceApi } from './storage';
+import { documentAction, OfficeSignatures } from './OfficeSignatures';
 import { confirmPartnerOnboarding, PAYMENT_CENTER_URL, usePartnerPayment } from './partnerOnboarding';
 import type { PartnerPayment } from './partnerOnboarding';
 import { EOffice, pendingOfficeDocuments } from './EOffice';
@@ -725,7 +726,7 @@ export default function App() {
   const [isCompletingEntraSetup, setIsCompletingEntraSetup] = useState(false);
   const [hasRememberedEntra, setHasRememberedEntra] = useState(() => window.localStorage.getItem(ENTRA_REMEMBERED_KEY) === '1');
   const [showLegacyLogin, setShowLegacyLogin] = useState(false);
-  const [view, setView] = useState<View>(() => window.location.hash.startsWith('#/eoffice') ? 'eoffice' : window.location.hash.startsWith('#/hr') ? 'admin' : 'dashboard');
+  const [view, setView] = useState<View>(() => window.location.hash.startsWith('#/eoffice') || sessionStorage.getItem('workspace-office-document') ? 'eoffice' : window.location.hash.startsWith('#/hr') ? 'admin' : 'dashboard');
   const [profileTab, setProfileTab] = useState<ProfileTab>('profile');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [adminFocusMode, setAdminFocusMode] = useState(false);
@@ -1441,7 +1442,7 @@ export default function App() {
             />} />
           )}
           {view === 'workRecords' && <WorkRecordsPage member={currentMember} records={workRecords.filter((record) => record.memberId === currentMember.id)} setWorkRecords={updateWorkRecords} />}
-          {view === 'signedDocuments' && <SignedDocuments member={currentMember} />}
+          {view === 'signedDocuments' && <div className="grid gap-4"><SignedDocuments member={currentMember} />{currentMember.status !== 'suspended' && getStoredSession()?.authMethod === 'entra' && <OfficeSignatures member={currentMember} entraIcon={ENTRA_ICON} archiveOnly />}</div>}
           {view === 'eoffice' && <EOffice key={currentMember.id} member={currentMember} entraIconUrl={ENTRA_ICON} />}
           {view === 'files' && <FilesPage member={currentMember} fileProjects={fileProjects} setFileProjects={setFileProjects} />}
           {view === 'teamAccess' && (currentMember.status === 'suspended' ? <Placeholder title="Teams Access" text="This account no longer has access to team channels." /> : <TeamAccessPage member={currentMember} invites={teamsInvites} updateMember={updateCurrentMember} />)}
@@ -1691,6 +1692,11 @@ function Dashboard({
   const payment = usePartnerPayment(member.id, isIndependentPartner(member) && !isSuspended && !member.onboarding.completed, getStoredSession()?.token)?.payment;
   const onboardingSteps = onboardingChecklist(member, hasRegisteredDevice, payment);
   const completedOnboardingSteps = onboardingSteps.filter((step) => step.done).length;
+  const hasSignedOnboardingDocs = member.onboarding.ndaSigned && member.onboarding.gdprSigned;
+  useEffect(() => {
+    if (!isIndependentPartner(member) || isSuspended || member.onboarding.completed || hasSignedOnboardingDocs) return;
+    void documentAction('ensure_onboarding_documents').catch(() => undefined);
+  }, [member.id, member.contractType, member.onboarding.completed, isSuspended, hasSignedOnboardingDocs]);
 
   async function beginGitHubConnection() {
     const token = getStoredSession()?.token;
@@ -1808,7 +1814,7 @@ function Dashboard({
                       <span className={step.done ? 'font-medium' : 'text-zinc-600'}>{step.label}</span>
                     </div>
                     {step.id === 'payment' && !step.done && <a className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-forest px-4 text-sm font-semibold text-white" href={PAYMENT_CENTER_URL} target="_blank" rel="noopener noreferrer">Payment Center<ExternalLink size={15} /></a>}
-                    {step.id === 'documents' && !step.done && isIndependentPartner(member) && <span className="text-sm text-zinc-600">Awaiting HR confirmation</span>}
+                    {step.id === 'documents' && !step.done && isIndependentPartner(member) && <button type="button" className="min-h-10 rounded-lg border border-line bg-paper px-4 text-sm font-semibold" onClick={() => setView('eoffice')}>Open eOffice</button>}
                     {step.id === 'device' && <a className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-line bg-paper px-4 text-sm font-semibold text-forest" href={DEVICE_REGISTRATION_HELP} target="_blank" rel="noopener noreferrer">Learn more<ExternalLink size={15} /></a>}
                     {step.id === 'github' && !step.done && (
                       <button type="button" disabled={isGitHubConnecting} onClick={() => void beginGitHubConnection()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-zinc-950 px-4 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-60">
@@ -3854,7 +3860,7 @@ function OnboardingProgressCard({ member, updateMember }: { member: WorkspaceMem
   const [error, setError] = useState('');
   if (member.onboarding.completed) return null;
   const steps = onboardingChecklist(member, hasRegisteredDevice, progress?.payment).map(step =>
-    ({ ...step, done: step.id === 'documents' ? step.done : progress?.checks?.[step.id] ?? step.done }));
+    ({ ...step, done: step.id === 'documents' ? step.done || Boolean(progress?.checks?.documents) : progress?.checks?.[step.id] ?? step.done }));
   const ready = steps.every((step) => step.done);
   async function confirm(force = false) {
     if ((!ready && !force) || busy) return;

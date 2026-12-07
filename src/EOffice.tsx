@@ -1,4 +1,5 @@
 import { OfficeWorkspace } from './OfficeWorkspace';
+import { OfficeSignatures } from './OfficeSignatures';
 import { useEffect, useRef, useState } from 'react';
 import { FileCheck2, FilePenLine, History, ShieldCheck, X } from 'lucide-react';
 import type { MemberDocument, WorkspaceMember } from './types';
@@ -16,6 +17,7 @@ export function EOffice({ member, entraIconUrl }: { member: WorkspaceMember; ent
   return <div className="grid min-w-0 gap-6">
     <header><p className="text-sm font-semibold uppercase tracking-[0.14em] text-forest">Workspace</p><h1 className="mt-2 text-3xl font-semibold">eOffice</h1></header>
     {member.status !== 'suspended' && <OfficeWorkspace member={member} />}
+    {member.status !== 'suspended' && <OfficeSignatures key={member.id} member={member} entraIcon={entraIconUrl || entraIcon} />}
     <section className="min-h-72 rounded-lg border border-line bg-paper p-5 shadow-soft sm:p-7"><div className="flex items-center gap-3"><FilePenLine className="text-forest" size={24} /><h2 className="text-xl font-semibold">Awaiting Your Signature</h2>{pending.length > 0 && <span className="rounded-full bg-forest px-2.5 py-1 text-xs font-bold text-white">{pending.length}</span>}</div>
       {pending.length ? <div className="mt-6 grid gap-3">{pending.map((document) => <div key={document.id} className="flex flex-wrap items-center gap-4 rounded-lg border border-line p-4"><FileCheck2 className="shrink-0 text-forest" size={22} /><div className="min-w-0 flex-1"><h3 className="break-words font-semibold">{document.title}</h3><p className="mt-1 text-sm text-zinc-500">Signature requested</p></div><button className="rounded-lg bg-forest px-4 py-2 text-sm font-semibold text-white" onClick={() => setSelected(document)}>Review document</button></div>)}</div> : <div className="grid min-h-48 place-content-center justify-items-center gap-3 text-center"><ShieldCheck className="text-forest" size={36} /><p className="font-semibold">You're all caught up</p><p className="text-sm text-zinc-500">No documents awaiting your signature.</p></div>}
     </section>

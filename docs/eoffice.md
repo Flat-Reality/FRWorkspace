@@ -1,5 +1,24 @@
 # eOffice preparation
 
+## Onboarding signatures
+
+Independent Partners with an active Entra session receive their missing NDA and
+GDPR in eOffice on opening the dashboard or eOffice. Existing signed
+agreements are not reissued. The participant and an administrator sign the
+same reviewed PDF version individually. Both signatures must be recorded before
+the corresponding onboarding checkbox is set. The completed PDFs remain in
+private Supabase storage and are accessible through Signed Documents. OneDrive handoff
+and scheduled deletion are not enabled.
+
+The public repository deliberately excludes the legal templates and generated
+asset module. Supply the approved local PDFs as
+`resources/office-templates/nda-v1.pdf` and `gdpr-v1.pdf`, set `OFFICE_FONT`
+to the approved TrueType font path, and run `node scripts/build-office-assets.cjs`
+before bundling or testing the private Edge Function. Do not copy these files to
+`public/` or upload the generated module to the repository.
+
+## Initial design notes
+
 Work lives on feature/eoffice. Do not deploy backend changes or merge into main
 until the document templates and actual signing flow have been reviewed.
 
