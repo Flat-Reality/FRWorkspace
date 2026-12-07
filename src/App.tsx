@@ -1821,6 +1821,9 @@ function Dashboard({
                   </div>
                 ))}
               </div>
+              <button type="button" onClick={() => setView('teamAccess')} className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg border border-line bg-paper px-4 text-sm font-semibold hover:border-forest hover:text-forest">
+                <img className="h-5 w-5 object-contain" src={TEAMS_ICON} alt="" />Set up Teams Access
+              </button>
               {onboardingMessage && <p className="mt-3 text-sm font-medium text-red-600">{onboardingMessage}</p>}
             </div>
           </div>
