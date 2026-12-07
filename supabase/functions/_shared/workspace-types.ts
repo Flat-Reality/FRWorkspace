@@ -251,6 +251,7 @@ export type WorkspaceMember = {
     gdprSigned: boolean;
     gdprUrl: string;
     ndaSigned: boolean;
+    skillsReviewed?: boolean;
     ndaUrl: string;
     completed: boolean;
     completedXpAwarded: boolean;

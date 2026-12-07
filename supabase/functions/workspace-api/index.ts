@@ -6,6 +6,7 @@ import { chatgptMcp } from './chatgpt-mcp.ts';
 import { chatgptOAuth } from './chatgpt-oauth.ts';
 import type { WorkspaceState as ChatgptState } from '../_shared/workspace-types.ts';
 import { partnerEnrollment } from './partner-enrollment.ts';
+import { partnerOnboarding } from './partner-onboarding.ts';
 import type { TimeCommand } from '../_shared/timesheet.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
@@ -837,6 +838,16 @@ function mergeUserState(previous: WorkspaceState, requested: WorkspaceState, act
     return { ...previous, members: previous.members.map((member) => member.id === actor.id ? nextActor : member), workRecords };
   }
 
+  if (requestedActor.onboarding?.skillsReviewed === true) {
+    nextActor.onboarding = { ...previousActor.onboarding, skillsReviewed: true };
+  }
+  if (Array.isArray(requestedActor.skills)) {
+    nextActor.skills = [...new Set(requestedActor.skills.filter((s): s is string => typeof s === 'string').map((s) => s.trim().slice(0, 100)).filter(Boolean))].slice(0, 200);
+  }
+  for (const key of ['software', 'languages'] as const) {
+    if (typeof requestedActor[key] === 'string') nextActor[key] = requestedActor[key].slice(0, 4000);
+  }
+
   const scheduleShifts = [
     ...previous.scheduleShifts.filter((shift) => shift.memberId !== actor.id),
     ...requested.scheduleShifts.filter((shift) => shift.memberId === actor.id),
@@ -1213,6 +1224,10 @@ Deno.serve(async (request) => {
     if (action === 'partner_invite') {
       if (!context.actor.isAdmin) return json({ error: 'Administrator access required.' }, 403);
       return json(await partnerEnrollment(supabase, body, getGraphAccessToken, SERVICE_ROLE_KEY, true));
+    }
+    if (action === 'partner_payment_status' || action === 'confirm_partner_onboarding') {
+      const { result, status } = await partnerOnboarding(supabase, context.actor, context.state.members, body);
+      return json(result, status);
     }
     if (action === 'office') {
       try { return json(await officeAction(supabase, context.actor, context.state.members, body)); }

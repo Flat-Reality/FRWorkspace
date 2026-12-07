@@ -71,6 +71,8 @@ import { benefitProgramOptions, collectorBadges, emptyMember, initialFileProject
 import { completedServiceYears } from './tenure';
 import { SeasonalIcon } from './SeasonalTheme';
 import { callWorkspaceApi } from './storage';
+import { confirmPartnerOnboarding, PAYMENT_CENTER_URL, usePartnerPayment } from './partnerOnboarding';
+import type { PartnerPayment } from './partnerOnboarding';
 import { EOffice, pendingOfficeDocuments } from './EOffice';
 import { HrOnboardingWizard } from './HrOnboardingWizard';
 import { TimesheetPage } from './Timesheet';
@@ -1618,7 +1620,7 @@ function useHasRegisteredDevice(member: WorkspaceMember) {
     let loading = false;
     async function check() {
       const token = getStoredSession()?.token;
-      if (!token || (!member.entraEmail && !member.entraObjectId) || member.onboarding.completed || loading) return;
+      if (!token || isIndependentPartner(member) || (!member.entraEmail && !member.entraObjectId) || member.onboarding.completed || loading) return;
       loading = true;
       try {
         const devices = await getEntraDevices(token, member.id);
@@ -1630,17 +1632,19 @@ function useHasRegisteredDevice(member: WorkspaceMember) {
     const timer = window.setInterval(() => { if (!document.hidden) void check(); }, 60_000);
     window.addEventListener('focus', check);
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', check); };
-  }, [member.id, member.entraEmail, member.entraObjectId, member.onboarding.completed]);
+  }, [member.id, member.entraEmail, member.entraObjectId, member.onboarding.completed, member.contractType]);
   return result?.memberId === member.id && result.found;
 }
 
-function onboardingChecklist(member: WorkspaceMember, hasRegisteredDevice = false) {
+function onboardingChecklist(member: WorkspaceMember, hasRegisteredDevice = false, payment?: PartnerPayment | 'unavailable') {
+  const independent = isIndependentPartner(member);
   return [
+    ...(independent ? [{ id: 'payment', label: payment === 'pending' ? 'Payment information submitted · Awaiting approval' : 'Fill in your payment information', done: payment === 'pending' || payment === 'approved' }] : []),
     { id: 'entra', label: 'Microsoft Entra ID connected', done: Boolean(member.entraSetupCompleted) },
-    { id: 'github', label: 'GitHub connected', done: Boolean(member.githubConnected) },
     { id: 'documents', label: 'NDA and GDPR signed', done: member.onboarding.ndaSigned && member.onboarding.gdprSigned },
-    { id: 'skills', label: 'Skills, software or languages added', done: hasOnboardingSkills(member) },
-    { id: 'device', label: 'Register at least one device', done: hasRegisteredDevice },
+    { id: 'github', label: 'GitHub connected', done: Boolean(member.githubConnected) },
+    { id: 'skills', label: independent ? 'Review and update your skills, software or languages if needed' : 'Skills, software or languages added', done: independent ? Boolean(member.onboarding.skillsReviewed) : hasOnboardingSkills(member) },
+    ...(!independent ? [{ id: 'device', label: 'Register at least one device', done: hasRegisteredDevice }] : []),
   ];
 }
 
@@ -1684,7 +1688,8 @@ function Dashboard({
     return true;
   });
   const hasRegisteredDevice = useHasRegisteredDevice(member);
-  const onboardingSteps = onboardingChecklist(member, hasRegisteredDevice);
+  const payment = usePartnerPayment(member.id, isIndependentPartner(member) && !isSuspended && !member.onboarding.completed, getStoredSession()?.token)?.payment;
+  const onboardingSteps = onboardingChecklist(member, hasRegisteredDevice, payment);
   const completedOnboardingSteps = onboardingSteps.filter((step) => step.done).length;
 
   async function beginGitHubConnection() {
@@ -1802,6 +1807,8 @@ function Dashboard({
                       </span>
                       <span className={step.done ? 'font-medium' : 'text-zinc-600'}>{step.label}</span>
                     </div>
+                    {step.id === 'payment' && !step.done && <a className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-forest px-4 text-sm font-semibold text-white" href={PAYMENT_CENTER_URL} target="_blank" rel="noopener noreferrer">Payment Center<ExternalLink size={15} /></a>}
+                    {step.id === 'documents' && !step.done && isIndependentPartner(member) && <span className="text-sm text-zinc-600">Awaiting HR confirmation</span>}
                     {step.id === 'device' && <a className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-line bg-paper px-4 text-sm font-semibold text-forest" href={DEVICE_REGISTRATION_HELP} target="_blank" rel="noopener noreferrer">Learn more<ExternalLink size={15} /></a>}
                     {step.id === 'github' && !step.done && (
                       <button type="button" disabled={isGitHubConnecting} onClick={() => void beginGitHubConnection()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-zinc-950 px-4 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-60">
@@ -1809,7 +1816,7 @@ function Dashboard({
                       </button>
                     )}
                     {step.id === 'skills' && !step.done && (
-                      <button type="button" onClick={openProfileSkills} className="inline-flex h-10 items-center justify-center rounded-lg border border-line bg-paper px-4 text-sm font-semibold transition hover:border-forest hover:text-forest">Add skills</button>
+                      <button type="button" onClick={openProfileSkills} className="inline-flex h-10 items-center justify-center rounded-lg border border-line bg-paper px-4 text-sm font-semibold transition hover:border-forest hover:text-forest">{isIndependentPartner(member) ? 'Review skills' : 'Add skills'}</button>
                     )}
                   </div>
                 ))}
@@ -2087,6 +2094,8 @@ function ProjectCards({ member }: { member: WorkspaceMember }) {
 }
 
 function Profile({ member, avatarUrl, records, upwork, upworkStatus, refreshUpwork, updateCurrentMember, onLogout, setView, tab, setTab }: { member: WorkspaceMember; avatarUrl: string; records: WorkRecord[]; upwork: UpworkSnapshot; upworkStatus: string; refreshUpwork: () => void; updateCurrentMember: (changes: Partial<WorkspaceMember>) => void; onLogout: () => void; setView: (view: View) => void; tab: ProfileTab; setTab: (tab: ProfileTab) => void }) {
+  const independent = isIndependentPartner(member);
+  const payment = usePartnerPayment(member.id, independent && member.status !== 'suspended', getStoredSession()?.token)?.payment;
   const [isUpworkBusy, setIsUpworkBusy] = useState(false);
   const [isManualUpworkOpen, setIsManualUpworkOpen] = useState(false);
   const [manualUpworkUrl, setManualUpworkUrl] = useState(member.upworkUrl);
@@ -2169,11 +2178,16 @@ function Profile({ member, avatarUrl, records, upwork, upworkStatus, refreshUpwo
   const tabs: Array<[ProfileTab, LucideIcon, string]> = [['profile', UserRound, 'Profile'], ['contact', Contact, 'Contact'], ['payments', WalletCards, 'Payments'], ['skills', Sparkles, 'Skills'], ['integrations', Link2, 'Integrations']];
   return <div className="profile-viva grid gap-5 pb-8">
     <MemberHero member={member} avatarUrl={avatarUrl} />
+    {payment && payment !== 'approved' && <section role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-red-900">
+      <AlertTriangle size={20} className="shrink-0" />
+      <div className="min-w-0 flex-1"><p className="font-semibold">{payment === 'unavailable' ? 'Payment status unavailable' : 'Payouts are on hold'}</p><p className="text-sm">{payment === 'unavailable' ? 'Check your current status in Payment Center.' : payment === 'pending' ? 'Your payment profile is awaiting approval.' : 'Payouts remain on hold until your payment profile is set up and approved.'}</p></div>
+      <a className="inline-flex items-center gap-2 text-sm font-semibold underline" href={PAYMENT_CENTER_URL} target="_blank" rel="noopener noreferrer">Payment Center<ExternalLink size={15} /></a>
+    </section>}
     <nav className="profile-tabs flex gap-1 overflow-x-auto rounded-xl border border-line bg-paper p-2 shadow-soft">{tabs.map(([key, Icon, label]) => <button key={key} className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-lg px-4 text-sm font-semibold ${tab === key ? 'bg-mist text-forest' : 'text-zinc-600 hover:bg-mist'}`} onClick={() => setTab(key)}><Icon size={17} />{label}</button>)}</nav>
     {tab === 'profile' && <div className="grid gap-5"><div className={`grid gap-4 ${partner ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>{partner && <GaugeCard label="Partner Index" value={index} />}<GaugeCard label="Account Health" value={health * 33.33} displayValue={`${health}/3`} /><div className="kpi-card rounded-xl border border-line bg-paper p-5 shadow-soft"><Timer className="text-forest" size={24} /><p className="mt-8 text-4xl font-semibold">{formatPlannerTime(trackedHours)}</p><p className="mt-2 text-sm font-semibold text-zinc-600">Tracked Work Time</p></div></div><VerificationCard member={member} />{member.entraEmail && <div className="flex items-center gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sky-800"><img className="h-8 w-8" src={ENTRA_ICON} alt="" /><span className="font-semibold">Microsoft Entra ID is linked to this identity.</span></div>}<ProjectCards member={member} /><SkillsPanel member={member} /></div>}
     {tab === 'contact' && <div className="grid gap-5"><section className="grid gap-4 rounded-xl border border-line bg-paper p-6 shadow-soft md:grid-cols-2"><Field label="Employment ID" value={member.employmentId} disabled onChange={() => undefined} /><Field label="Full Name" value={member.fullName} disabled onChange={() => undefined} /><Field label="Preferred Name" value={member.preferredName} onChange={(value) => updateCurrentMember({ preferredName: value })} /><Field label="Entra ID Email" value={member.entraEmail} disabled onChange={() => undefined} /><Field label="Personal Email" value={member.personalEmail} disabled onChange={() => undefined} /><Field label="Phone Number" value={member.phoneNumber} onChange={(value) => updateCurrentMember({ phoneNumber: value })} /><Field label="Slack Tag" value={member.slackTag ?? ''} disabled onChange={() => undefined} /><Field label="Time Zone" value={member.timeZone} onChange={(value) => updateCurrentMember({ timeZone: value })} /><Field label="Portfolio" value={member.portfolio} onChange={(value) => updateCurrentMember({ portfolio: value })} /></section><a className="flex items-center justify-between rounded-xl border border-line bg-paper p-5 shadow-soft" href="https://join.slack.com/t/flatrealityeu/shared_invite/zt-3eeknccsz-MWbN2vlNbRNwu3blGs11kw" target="_blank" rel="noreferrer"><span><span className="block font-semibold">Need to change something else?</span><span className="mt-1 block text-sm text-zinc-500">Contact your manager via Slack.</span></span><span className="rounded-lg bg-[#4A154B] px-4 py-2 text-sm font-semibold text-white">Open Slack</span></a></div>}
     {tab === 'payments' && <div className="grid gap-5"><section className="flex items-center justify-between rounded-xl border border-line bg-paper p-6 shadow-soft"><div><p className="text-sm font-semibold text-zinc-500">Withheld Balance</p><p className="mt-2 text-sm text-zinc-500">Workspace reconciliation balance</p></div><strong className="text-4xl">{formatEuroAmount(member.withheldBalance)}</strong></section><section className="rounded-xl border border-line bg-paper p-6 shadow-soft"><h2 className="text-xl font-semibold">Payment Center</h2><p className="mt-2 text-zinc-600">Update your payout and supplier information securely.</p><a className="mt-5 inline-flex h-11 items-center rounded-lg bg-ink px-4 text-sm font-semibold text-white" href="https://payments.flatreality.eu/" target="_blank" rel="noreferrer">Open Payment Center</a>{isUpworkContract(member) && <a className="ml-4 inline-flex text-sm font-medium text-forest" href="https://www.upwork.com/nx/payments/disbursement-methods" target="_blank" rel="noreferrer">Open Upwork Payments</a>}</section></div>}
-    {tab === 'skills' && <SkillsPanel member={member} editable updateMember={updateCurrentMember} />}
+    {tab === 'skills' && <><SkillsPanel member={member} editable updateMember={updateCurrentMember} />{independent && member.status !== 'suspended' && !member.onboarding.completed && !member.onboarding.skillsReviewed && <button type="button" className="min-h-11 justify-self-start rounded-lg bg-forest px-4 text-sm font-semibold text-white" onClick={() => updateCurrentMember({ onboarding: { ...member.onboarding, skillsReviewed: true } })}>Mark skills as reviewed</button>}</>}
     {tab === 'integrations' && <div className="grid gap-4"><section className="flex flex-col justify-between gap-4 rounded-xl border border-line bg-paper p-5 shadow-soft sm:flex-row sm:items-center"><div className="flex items-center gap-4"><img className="h-11 w-11" src={ENTRA_ICON} alt="" /><div><h2 className="font-semibold">Microsoft Entra ID</h2><p className="mt-1 text-sm text-zinc-500">{member.entraEmail || 'Not connected'}</p></div></div>{member.entraEmail && <a className="rounded-lg bg-[#1686c8] px-4 py-2 text-sm font-semibold text-white" href="https://mysignins.microsoft.com/security-info" target="_blank" rel="noreferrer">SSO Settings</a>}</section>{(isIndependentPartner(member) || partner) && <section className="flex flex-col justify-between gap-4 rounded-xl border border-line bg-paper p-5 shadow-soft sm:flex-row sm:items-center"><div><h2 className="font-semibold">Upwork</h2><p className="mt-1 text-sm text-zinc-500">{!upwork.connected && isUpworkProfileUrl(member.upworkUrl) ? 'Manual Upwork profile linked.' : upworkStatus || upwork.message || 'Synchronize partner contracts and payments.'}</p></div><div className="flex flex-wrap gap-2">{upwork.connected ? <button className="rounded-lg border border-line px-4 py-2 text-sm font-semibold" disabled={isUpworkBusy} onClick={() => void removeUpworkConnection()}>Disconnect</button> : <button className="inline-flex items-center gap-2 rounded-lg bg-black px-4 py-2 text-sm font-semibold text-white" disabled={isUpworkBusy} onClick={() => void beginUpworkConnection()}><img className="h-5 w-auto brightness-0 invert" src={publicAsset('resources/logos/upworklogo.webp')} alt="" />Connect Upwork</button>}<button className="rounded-lg bg-[#7F00FF] px-4 py-2 text-sm font-semibold text-white" onClick={openManualUpwork}>{isUpworkProfileUrl(member.upworkUrl) ? 'Edit' : 'Having trouble?'}</button></div></section>}<section className="flex flex-col justify-between gap-4 rounded-xl border border-line bg-paper p-5 shadow-soft sm:flex-row sm:items-center"><div className="flex min-w-0 items-center gap-4">{github.avatarUrl ? <img className="h-11 w-11 rounded-full object-cover" src={github.avatarUrl} alt="" /> : <Github size={38} />}<div className="min-w-0"><h2 className="font-semibold">GitHub</h2><p className="mt-1 truncate text-sm text-zinc-500">{github.connected ? `@${github.username} · ${github.membershipState === 'active' ? 'Organization access active' : github.membershipState === 'pending' ? 'Organization invitation pending' : 'Access needs attention'}` : 'Connect your developer identity and project repositories.'}</p>{(githubMessage || github.syncError) && <p className="mt-1 text-sm text-amber-700">{githubMessage || github.syncError}</p>}</div></div>{github.connected ? <div className="flex shrink-0 flex-wrap gap-2"><a className="rounded-lg bg-[#24292f] px-4 py-2 text-sm font-semibold text-white" href={github.profileUrl} target="_blank" rel="noreferrer">Open GitHub</a><button className="rounded-lg border border-red-200 px-4 py-2 text-sm font-semibold text-red-600" disabled={isGitHubBusy} onClick={() => void removeGitHubConnection()}>Disconnect</button></div> : <button className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-[#24292f] px-4 py-2 text-sm font-semibold text-white" disabled={isGitHubBusy} onClick={() => void beginGitHubConnection()}><Github size={18} />Connect GitHub</button>}</section></div>}
     {tab === 'integrations' && <ChatgptConnection session={getStoredSession()} />}
     {tab === 'integrations' && <div className="grid gap-4"><div className="flex items-center gap-3 pt-2"><span className="flex h-10 w-10 items-center justify-center rounded-lg bg-forest/10 text-forest"><Gift size={21} /></span><div><h2 className="text-xl font-semibold">Autogrant Packages</h2><p className="text-sm text-zinc-500">Link your Steam identity for project packages and developer access.</p></div></div><section className="flex flex-col justify-between gap-4 rounded-xl border border-line bg-paper p-5 shadow-soft sm:flex-row sm:items-center"><div className="flex min-w-0 items-center gap-4"><span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black"><img className="h-full w-full object-contain" src={publicAsset('resources/logos/steam.jpg')} alt="" /></span><div className="min-w-0"><h3 className="font-semibold">Steamworks</h3><p className="mt-1 text-sm text-zinc-500">{steam.connected ? (steam.packageStatus === 'ready' ? 'Autogrant packages ready.' : 'Connected · Ready for Steamworks group assignment.') : 'Connect Steam to prepare automatic project package access.'}</p>{steamMessage && <p className={`mt-1 text-sm ${steamMessage.includes('connected') ? 'text-emerald-700' : 'text-amber-700'}`}>{steamMessage}</p>}</div></div>{steam.connected ? <div className="flex shrink-0 flex-wrap gap-2"><a className="rounded-lg bg-black px-4 py-2 text-sm font-semibold text-white" href={steam.profileUrl} target="_blank" rel="noreferrer">Open Steam</a><button className="rounded-lg border border-red-200 px-4 py-2 text-sm font-semibold text-red-600" disabled={isSteamBusy} onClick={() => void removeSteamConnection()}>Disconnect</button></div> : <button className="inline-flex h-11 shrink-0 items-center justify-center gap-3 rounded-lg bg-black px-5 text-sm font-semibold text-white disabled:opacity-60" disabled={isSteamBusy} onClick={() => void beginSteamConnection()}><img className="h-6 w-6 object-contain" src={publicAsset('resources/logos/steamworks.png')} alt="" />{isSteamBusy ? 'Connecting...' : 'Connect Steamworks'}</button>}</section></div>}
@@ -3830,15 +3844,46 @@ function MemberEditor({
 
 function OnboardingProgressCard({ member, updateMember }: { member: WorkspaceMember; updateMember: (changes: Partial<WorkspaceMember>) => void }) {
   const hasRegisteredDevice = useHasRegisteredDevice(member);
+  const independent = isIndependentPartner(member);
+  const token = getStoredSession()?.token;
+  const progress = usePartnerPayment(member.id, independent && !member.onboarding.completed && member.status !== 'suspended', token);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   if (member.onboarding.completed) return null;
-  const steps = onboardingChecklist(member, hasRegisteredDevice);
+  const steps = onboardingChecklist(member, hasRegisteredDevice, progress?.payment).map(step =>
+    ({ ...step, done: step.id === 'documents' ? step.done : progress?.checks?.[step.id] ?? step.done }));
   const ready = steps.every((step) => step.done);
-  function confirm() {
-    if (!ready) return;
+  async function confirm(force = false) {
+    if ((!ready && !force) || busy) return;
+    if (independent) {
+      if (force && !window.confirm('Mark onboarding complete without the remaining steps? This will not approve the payment profile or mark documents as signed.')) return;
+      setBusy(true);
+      setError('');
+      try { updateMember(await confirmPartnerOnboarding(member.id, force, token)); }
+      catch (err) { setError(err instanceof Error ? err.message : 'Onboarding could not be confirmed.'); }
+      finally { setBusy(false); }
+      return;
+    }
     const xpBonus = member.onboarding.completedXpAwarded ? 0 : 100;
     updateMember({ onboarding: { ...member.onboarding, completed: true, completedXpAwarded: true }, xp: member.xp + xpBonus });
   }
-  return <section className="onboarding-progress overflow-hidden rounded-xl border border-forest/20 p-6 shadow-soft"><div className="flex flex-col justify-between gap-5 md:flex-row md:items-center"><div><p className="text-sm font-semibold uppercase tracking-[0.14em] text-forest">Onboarding Journey</p><h2 className="mt-2 text-2xl font-semibold">Complete employee onboarding</h2><div className="mt-5 grid gap-3">{steps.map((step) => <div key={step.id} className="flex flex-wrap items-center gap-3"><span className={`flex h-7 w-7 items-center justify-center rounded-full ${step.done ? 'bg-emerald-500 text-white' : 'border border-line bg-paper text-zinc-400'}`}>{step.done ? <Check size={15} /> : <span className="h-2 w-2 rounded-full bg-current" />}</span><span className={step.done ? 'font-medium' : 'text-zinc-500'}>{step.label}</span>{step.id === 'device' && <a className="inline-flex items-center gap-1 rounded-lg border border-line bg-paper px-3 py-2 text-sm font-semibold text-forest" href={DEVICE_REGISTRATION_HELP} target="_blank" rel="noopener noreferrer">Learn more<ExternalLink size={15} /></a>}</div>)}</div></div><button disabled={!ready} className="h-11 rounded-lg bg-forest px-5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40" onClick={confirm}>Confirm completion · +100 XP</button></div></section>;
+  return <section className="onboarding-progress overflow-hidden rounded-xl border border-forest/20 p-6 shadow-soft">
+    <div className="flex flex-col justify-between gap-5 md:flex-row md:items-center">
+      <div><p className="text-sm font-semibold uppercase tracking-[0.14em] text-forest">Onboarding Journey</p>
+        <h2 className="mt-2 text-2xl font-semibold">Complete {independent ? 'partner' : 'employee'} onboarding</h2>
+        <div className="mt-5 grid gap-3">{steps.map((step) => <div key={step.id} className="flex flex-wrap items-center gap-3">
+          <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${step.done ? 'bg-emerald-500 text-white' : 'border border-line bg-paper text-zinc-400'}`}>{step.done ? <Check size={15} /> : <span className="h-2 w-2 rounded-full bg-current" />}</span>
+          <span className={step.done ? 'font-medium' : 'text-zinc-500'}>{step.label}</span>
+          {step.id === 'device' && <a className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-forest" href={DEVICE_REGISTRATION_HELP} target="_blank" rel="noopener noreferrer">Learn more<ExternalLink size={14} /></a>}
+        </div>)}</div>
+      </div>
+      <div className="grid shrink-0 gap-2">
+        <button disabled={!ready || busy || (independent && member.status === 'suspended')} className="min-h-11 rounded-lg bg-forest px-4 text-sm font-semibold text-white disabled:opacity-40" onClick={() => void confirm()}>Confirm completion · +100 XP</button>
+        {independent && !ready && member.status !== 'suspended' && <button disabled={busy} className="min-h-11 rounded-lg border border-line bg-paper px-4 text-sm font-semibold" onClick={() => void confirm(true)}>Mark onboarding complete</button>}
+      </div>
+    </div>
+    {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
+  </section>;
 }
 
 function IntegrationBadge({ label, connected, icon }: { label: string; connected: boolean; icon: ReactNode }) {
