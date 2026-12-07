@@ -2,6 +2,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 import { timesheetAction } from './timesheet-store.ts';
 import { emailAdmin } from './email-admin.ts';
 import { officeAction } from './office.ts';
+import { partnerEnrollment } from './partner-enrollment.ts';
 import type { TimeCommand } from '../_shared/timesheet.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
@@ -116,7 +117,7 @@ type AccessGroup = {
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    headers: { ...corsHeaders, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });
 }
 
@@ -959,6 +960,13 @@ Deno.serve(async (request) => {
   try {
     const body = await request.json();
     const action = String(body.action ?? '');
+    if (['partner_preview', 'partner_complete', 'partner_claim'].includes(action)) {
+      try { return json(await partnerEnrollment(supabase, body, getGraphAccessToken, SERVICE_ROLE_KEY)); }
+      catch (error) {
+        const message = error instanceof Error ? error.message : '';
+        return json({ error: /^(This |These |Verification |Enter |Account details |Microsoft Entra )/.test(message) ? message : 'Could not complete the request. Contact Flat Reality Partners.' }, 400);
+      }
+    }
 
     if (action === 'scheduled_retainer_sync' && request.headers.get('Authorization') === `Bearer ${SERVICE_ROLE_KEY}`) {
       const state = await loadState();
@@ -1148,6 +1156,10 @@ Deno.serve(async (request) => {
       return json({ error: 'Only limited profile access is available for this account.' }, 403);
     }
 
+    if (action === 'partner_invite') {
+      if (!context.actor.isAdmin) return json({ error: 'Administrator access required.' }, 403);
+      return json(await partnerEnrollment(supabase, body, getGraphAccessToken, SERVICE_ROLE_KEY, true));
+    }
     if (action === 'office') {
       try {
         const result = await officeAction(supabase, context.actor, context.state, body, request.headers.get('Authorization') || '', async (token, actor) => {
