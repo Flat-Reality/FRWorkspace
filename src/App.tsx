@@ -70,6 +70,7 @@ import {
 import { benefitProgramOptions, collectorBadges, emptyMember, initialFileProjects, initialGuidePages, initialJumpLinks, initialLevels, initialMembers, initialRewards, initialTeamsInvites } from './data';
 import { completedServiceYears } from './tenure';
 import { SeasonalIcon } from './SeasonalTheme';
+import { callWorkspaceApi } from './storage';
 import { EOffice, pendingOfficeDocuments } from './EOffice';
 import { HrOnboardingWizard } from './HrOnboardingWizard';
 import { TimesheetPage } from './Timesheet';
@@ -3646,6 +3647,11 @@ function HrAdmin({
       {isOnboarding ? (
         <HrOnboardingWizard
           members={members}
+          onInvite={async (member) => {
+            const sessionToken = getStoredSession()?.token;
+            if (!sessionToken) throw new Error('Sign in before sending an invitation.');
+            await callWorkspaceApi({ action: 'partner_invite', sessionToken, member });
+          }}
           onCancel={() => { window.location.hash = '/hr/'; setIsOnboarding(false); }}
           onComplete={completeOnboarding}
         />

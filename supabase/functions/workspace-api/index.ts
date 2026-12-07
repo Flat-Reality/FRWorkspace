@@ -5,6 +5,7 @@ import { officeAction } from './office.ts';
 import { chatgptMcp } from './chatgpt-mcp.ts';
 import { chatgptOAuth } from './chatgpt-oauth.ts';
 import type { WorkspaceState as ChatgptState } from '../_shared/workspace-types.ts';
+import { partnerEnrollment } from './partner-enrollment.ts';
 import type { TimeCommand } from '../_shared/timesheet.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
@@ -119,7 +120,7 @@ type AccessGroup = {
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    headers: { ...corsHeaders, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });
 }
 
@@ -1005,6 +1006,13 @@ Deno.serve(async (request) => {
   try {
     const body = await request.json();
     const action = String(body.action ?? '');
+    if (['partner_preview', 'partner_complete', 'partner_claim'].includes(action)) {
+      try { return json(await partnerEnrollment(supabase, body, getGraphAccessToken, SERVICE_ROLE_KEY)); }
+      catch (error) {
+        const message = error instanceof Error ? error.message : '';
+        return json({ error: /^(This |These |Verification |Enter |Account details |Microsoft Entra )/.test(message) ? message : 'Could not complete the request. Contact Flat Reality Partners.' }, 400);
+      }
+    }
 
     if (action === 'scheduled_retainer_sync' && request.headers.get('Authorization') === `Bearer ${SERVICE_ROLE_KEY}`) {
       const state = await loadState();
@@ -1201,6 +1209,10 @@ Deno.serve(async (request) => {
       const disconnected = await supabase.from('workspace_chatgpt_grants').delete().eq('member_id', context.actor.id);
       if (disconnected.error) throw disconnected.error;
       return json({ ok: true });
+    }
+    if (action === 'partner_invite') {
+      if (!context.actor.isAdmin) return json({ error: 'Administrator access required.' }, 403);
+      return json(await partnerEnrollment(supabase, body, getGraphAccessToken, SERVICE_ROLE_KEY, true));
     }
     if (action === 'office') {
       try { return json(await officeAction(supabase, context.actor, context.state.members, body)); }
