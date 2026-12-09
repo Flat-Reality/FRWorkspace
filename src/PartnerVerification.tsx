@@ -6,6 +6,15 @@ import { callWorkspaceApi } from './storage';
 const fields = [['addressStreet', 'Street address'], ['addressCity', 'City'], ['addressState', 'State or province'], ['addressPostalCode', 'Postal code'], ['addressCountry', 'Country of residence']] as const;
 type Address = Record<(typeof fields)[number][0], string>;
 type Preview = { name?: string; address?: Address; completed?: boolean; sent?: boolean };
+function credentialBrowserKey() {
+  const storageKey = 'workspace-partner-credential-browser';
+  const saved = localStorage.getItem(storageKey);
+  if (saved && /^[a-f0-9]{64}$/.test(saved)) return saved;
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
+  localStorage.setItem(storageKey, key);
+  return key;
+}
+
 export function PartnerVerification({ mode, token, code }: { mode: string; token: string; code?: string }) {
   const [preview, setPreview] = useState<Preview>();
   const [busy, setBusy] = useState(false);
@@ -26,8 +35,8 @@ export function PartnerVerification({ mode, token, code }: { mode: string; token
     const form = new FormData(event.currentTarget);
     try {
       if (claim) {
-        setCredentials(await callWorkspaceApi({ action: 'partner_claim', token, code }));
-        window.history.replaceState(null, '', window.location.pathname);
+        const browserKey = credentialBrowserKey();
+        setCredentials(await callWorkspaceApi({ action: 'partner_claim', token, code, browserKey }));
       } else {
         setPreview(await callWorkspaceApi<Preview>({ action: 'partner_complete', token, employmentId: form.get('employmentId'), address: Object.fromEntries(fields.map(([key]) => [key, form.get(key)])) }));
       }
@@ -45,7 +54,7 @@ export function PartnerVerification({ mode, token, code }: { mode: string; token
         {!claim && !preview && !error && <p role="status">Checking your invitation...</p>}
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         {preview?.sent && <p role="status" className="flex items-start gap-2"><CheckCircle2 className="shrink-0 text-emerald-500" size={20} />Check your personal email for your Entra username and temporary password link.</p>}
-        {credentials ? <div className="grid gap-3"><label className="grid gap-1 text-sm">Entra username<input readOnly value={credentials.username} className={input} /></label><label className="grid gap-1 text-sm">Temporary password<input readOnly value={credentials.password} className={input} /></label><a className="font-semibold text-forest" href={import.meta.env.BASE_URL}>Open Workspace</a></div> :
+        {credentials ? <div className="grid gap-3"><label className="grid gap-1 text-sm">Entra username<input readOnly value={credentials.username} className={input} /></label><label className="grid gap-1 text-sm">Temporary password<input readOnly autoComplete="off" value={credentials.password} className={input} /></label><p className="text-sm text-zinc-600">You can reveal this password again in the same browser within 10 minutes of your first request.</p><a className="font-semibold text-forest" href={import.meta.env.BASE_URL}>Open Workspace</a></div> :
           (claim || preview && !preview.sent) && <form className="grid gap-4" onSubmit={(event) => void submit(event)}>
             {!claim && !preview?.completed && <><p className="text-sm">Welcome, {preview?.name}. Enter your Employment ID and confirm your address.</p>
               <label className="grid gap-1 text-sm font-medium">Employment ID<input className={input} name="employmentId" required maxLength={64} /></label>

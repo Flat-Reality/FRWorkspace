@@ -70,13 +70,17 @@ export async function partnerEnrollment(db: SupabaseClient, body: Record<string,
   const credentialCode = await derive(secret, 'claim:' + token);
   if (action === 'partner_claim') {
     if (!invite.completed_at || !invite.credentials_sent_at || Date.now() - Date.parse(invite.credentials_sent_at) > 86400000 || body.code !== credentialCode) throw new Error('This credential link is invalid or has expired.');
-    const result = checked(await db.from(table).update({ credentials_claimed_at: new Date().toISOString() }).eq('id', invite.id).eq('token_hash', invite.token_hash).is('credentials_claimed_at', null).select('id').maybeSingle());
-    if (!result) throw new Error('These credentials were already retrieved. Contact Flat Reality Partners for help.');
+    const browserKey = body.browserKey;
+    if (typeof browserKey !== 'string' || !/^[a-f0-9]{64}$/.test(browserKey)) throw new Error('This page needs to be reloaded before you can reveal the password.');
+    const result = checked(await db.rpc('workspace_claim_partner_credentials', {
+      p_id: invite.id, p_token_hash: invite.token_hash, p_browser_hash: await hash(browserKey),
+    }));
+    if (!result) throw new Error('These credentials are no longer available in this browser. Contact Flat Reality Partners for a password reset.');
     return { username: invite.draft.entraEmail, password };
   }
   const deliverCredentials = async () => {
     if (invite.credentials_sent_at) return;
-    await send(invite.draft.personalEmail, 'Your Flat Reality Workspace account is ready', `Your Entra username is ${invite.draft.entraEmail}. Open the link to reveal your temporary password once. It is valid for up to 24 hours. Microsoft will ask you to change the password at first sign-in.`,
+    await send(invite.draft.personalEmail, 'Your Flat Reality Workspace account is ready', `Your Entra username is ${invite.draft.entraEmail}. Open the link within 24 hours to reveal your temporary password. After revealing it, keep that page or use the same browser to reopen it within 10 minutes. Microsoft will ask you to change the password at first sign-in.`,
       root + '#/partner-credentials/' + token + '/' + credentialCode, 'Get temporary password');
     checked(await db.from(table).update({ credentials_sent_at: new Date().toISOString(), expires_at: new Date(Date.now() + 86400000).toISOString() }).eq('id', invite.id));
   };
