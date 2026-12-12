@@ -151,3 +151,8 @@
   .desktop-workspace, .desktop-workspace .workspace-content { transition: none; }
   .desktop-workspace .workspace-content > * { animation: none; }
 }
+
+@media (min-width: 1024px) and (prefers-color-scheme: dark) {
+  .desktop-workspace .workspace-sidebar { background-color: color-mix(in srgb, rgb(var(--color-mist)) 55%, rgb(var(--color-paper))); }
+  .integration-state[data-connected="true"] { color: #89d9b7; }
+}

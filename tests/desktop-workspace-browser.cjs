@@ -36,8 +36,8 @@ export const supabase = { functions: { async invoke(name, { body }) {
 (async () => {
   const browser = await chromium.launch({ channel: 'msedge' });
   const errors = [];
-  async function visit(width, admin) {
-    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' });
+  async function visit(width, admin, colorScheme = 'light') {
+    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme, reducedMotion: 'reduce' });
     await context.route(/^https:\/\//, route => route.abort());
     await context.route('**/src/supabase.ts', route => route.fulfill({ contentType: 'application/javascript', body: fixture }));
     await context.addInitScript(admin => {
@@ -47,7 +47,7 @@ export const supabase = { functions: { async invoke(name, { body }) {
     const page = await context.newPage();
     page.setDefaultTimeout(7500);
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(origin);
+    await page.goto(origin, { waitUntil: 'domcontentloaded', timeout: 20000 });
     await page.getByRole('heading', { name: 'Welcome back, Taylor' }).waitFor();
     return page;
   }
@@ -126,6 +126,21 @@ export const supabase = { functions: { async invoke(name, { body }) {
     await mobileNav.getByRole('button', { name: 'eOffice' }).click();
     await mobile.getByRole('heading', { name: 'eOffice', exact: true }).waitFor();
     await noOverflow(mobile);
+    const dark = await visit(1200, true, 'dark');
+    const darkNav = dark.getByRole('navigation', { name: 'Workspace', exact: true });
+    await dark.getByRole('heading', { name: 'Needs attention' }).waitFor();
+    const surfaces = await dark.evaluate(() => ['html', '.workspace-sidebar', '.desktop-attention'].map(selector =>
+      getComputedStyle(document.querySelector(selector)).backgroundColor));
+    assert.equal(new Set(surfaces).size, 3, 'dark canvas, sidebar and panel should be distinct');
+    await darkNav.getByRole('button', { name: 'People', exact: true }).click();
+    const enroll = dark.locator('summary').filter({ hasText: 'Enroll User' });
+    const colors = await enroll.evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor]);
+    const luminance = color => color.match(/\d+/g).slice(0, 3).map(Number).map(n => n / 255)
+      .map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4)
+      .reduce((sum, n, index) => sum + n * [.2126, .7152, .0722][index], 0);
+    const [low, high] = colors.map(luminance).sort((a, b) => a - b);
+    assert.ok((high + .05) / (low + .05) >= 4.5, 'dark primary command must remain readable');
+    await noOverflow(dark);
     assert.deepEqual(errors, []);
     console.log('Desktop HR, sidebar, profile and unchanged mobile navigation passed.');
   } finally { await browser.close(); }

@@ -25,7 +25,7 @@
 }
 
 html {
-  background: var(--color-mist);
+  background: rgb(var(--color-mist));
 }
 
 body {
@@ -33,7 +33,7 @@ body {
   min-width: 320px;
   font-family:
     Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: var(--color-ink);
+  color: rgb(var(--color-ink));
 }
 
 button,
@@ -49,50 +49,52 @@ button {
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --color-ink: 248 248 248;
-    --color-mist: 0 0 0;
-    --color-paper: 5 5 5;
-    --color-line: 36 36 36;
-    --shadow-soft: 0 18px 45px rgba(0, 0, 0, 0.65);
+    --color-ink: 239 239 241;
+    --color-mist: 22 22 25;
+    --color-paper: 32 32 36;
+    --color-line: 60 60 67;
+    --shadow-soft: 0 8px 26px rgb(0 0 0 / 24%);
   }
 
-  .bg-white {
-    background-color: #050505;
-  }
+  .bg-white { background-color: rgb(var(--color-paper)); }
+  .bg-white\/70 { background-color: rgb(var(--color-paper) / .77); }
+  .bg-white\/95 { background-color: rgb(var(--color-paper) / .95); }
+  .border-white\/70 { border-color: rgb(var(--color-line) / .8); }
+  .bg-ink.text-white, .bg-ink.text-paper { color: rgb(var(--color-paper)); }
+  :is(.text-zinc-400, .text-zinc-500) { color: #a9a9b5; }
+  :is(.text-zinc-600, .text-zinc-700) { color: #c6c6d0; }
+  :is(.text-forest, .hover\:text-forest:hover) { color: #caa5ff; }
+  .text-coral { color: #f3a899; }
 
-  .bg-white\/10 {
-    background-color: rgb(255 255 255 / 0.1);
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea) {
+    color: rgb(var(--color-ink));
   }
-
-  .bg-white\/15 {
-    background-color: rgb(255 255 255 / 0.15);
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea):not([class*="bg-"]) {
+    background-color: transparent;
   }
+  select option { background-color: rgb(var(--color-paper)); color: rgb(var(--color-ink)); }
+  :is(input, textarea)::placeholder { color: #a9a9b5; }
+  .disabled\:bg-mist:disabled { background-color: rgb(var(--color-mist)); }
 
-  .bg-white\/95 {
-    background-color: rgb(5 5 5 / 0.95);
+  :is(.bg-amber-50, .bg-amber-100) { background-color: #34291e; }
+  :is(.border-amber-200, .border-amber-300) { border-color: #695032; }
+  :is(.text-amber-700, .text-amber-900, .text-amber-950) { color: #f2c487; }
+  :is(.bg-red-50, .bg-red-100) { background-color: #38252d; }
+  :is(.border-red-200, .border-red-300) { border-color: #784b58; }
+  :is(.text-red-500, .text-red-600, .text-red-700, .text-red-900) { color: #ffa9b4; }
+  :is(.bg-emerald-50, .bg-emerald-100) { background-color: #1d312c; }
+  :is(.border-emerald-200, .border-emerald-300) { border-color: #3a6254; }
+  :is(.text-emerald-500, .text-emerald-600, .text-emerald-700, .text-emerald-800) { color: #89d9b7; }
+  .bg-sky-50 { background-color: #202f40; }
+  :is(.border-sky-200, .border-sky-300) { border-color: #415f7c; }
+  :is(.text-sky-700, .text-sky-800) { color: #a5d5ff; }
+  .bg-\[\#e9e8fb\] {
+    background-color: #25263b;
   }
-
-  .text-zinc-400 {
-    color: #a1a1aa;
-  }
-
-  .text-zinc-500,
-  .text-zinc-600,
-  .text-zinc-700 {
-    color: #d4d4d8;
-  }
-
-  .disabled\:bg-mist:disabled,
-  input,
-  select,
-  textarea {
-    background-color: #050505;
-    color: #f8f8f8;
-  }
-
-  input::placeholder,
-  textarea::placeholder {
-    color: #a1a1aa;
+  .bg-\[\#e9e8fb\] > img { opacity: .14; }
+  :is(button, a, input, select, textarea, summary):focus-visible {
+    outline: 2px solid #bd9cf6;
+    outline-offset: 2px;
   }
 }
 
