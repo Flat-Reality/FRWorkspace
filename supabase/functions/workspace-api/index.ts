@@ -1248,6 +1248,44 @@ Deno.serve(async (request) => {
       }
     }
 
+    if (['list_agents', 'connect_agent', 'update_agent', 'delete_agent'].includes(action)) {
+      if (!context.actor.isAdmin || context.actor.status === 'suspended') return json({ error: 'Administrator access is required.' }, 403);
+      const fields = 'id,name,email,permission,responsible_member_id,monthly_cost_eur,status';
+      if (action === 'list_agents') {
+        const { data, error } = await supabase.from('workspace_agents').select(fields).order('created_at');
+        if (error) return json({ error: 'Could not load agents.' }, 500);
+        return json({ agents: data });
+      }
+      if (action !== 'connect_agent' && (typeof body.id !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(body.id))) return json({ error: 'Invalid agent ID.' }, 400);
+      if (action === 'delete_agent') {
+        const { error } = await supabase.from('workspace_agents').delete().eq('id', body.id);
+        return error ? json({ error: 'Could not delete the agent.' }, 500) : json({ ok: true });
+      }
+      if (action === 'update_agent' && Object.hasOwn(body, 'status')) {
+        if (!['active', 'paused', 'suspended'].includes(body.status)) return json({ error: 'Invalid agent status.' }, 400);
+        const { data, error } = await supabase.from('workspace_agents').update({ status: body.status }).eq('id', body.id).select(fields).maybeSingle();
+        return error ? json({ error: 'Could not update the agent status.' }, 500) : data ? json({ agent: data }) : json({ error: 'Agent not found.' }, 404);
+      }
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const { permission, responsibleMemberId, monthlyCost } = body;
+      if (!name || name.length > 100 || email.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)
+        || !['None', 'Read only', 'Read & write'].includes(permission)
+        || typeof monthlyCost !== 'string' || !/^\d{1,7}(\.\d{1,2})?$/.test(monthlyCost)) {
+        return json({ error: 'Enter a valid name, email, permission and monthly cost.' }, 400);
+      }
+      if (!context.state.members.some(member => member.id === responsibleMemberId && member.status !== 'suspended')) {
+        return json({ error: 'Choose a responsible person with an active Workspace account.' }, 400);
+      }
+      const values = {
+        name, email, permission, responsible_member_id: responsibleMemberId, monthly_cost_eur: monthlyCost,
+      };
+      const query = action === 'connect_agent' ? supabase.from('workspace_agents').insert(values) : supabase.from('workspace_agents').update(values).eq('id', body.id);
+      const { data, error } = await query.select(fields).maybeSingle();
+      if (error) return json({ error: 'Could not save the agent.' }, 500);
+      return data ? json({ agent: data }, action === 'connect_agent' ? 201 : 200) : json({ error: 'Agent not found.' }, 404);
+    }
+
     if (action === 'office') {
       try { return json(await officeAction(supabase, context.actor, context.state.members, body)); }
       catch (error) { return json({ error: error instanceof Error ? error.message : 'eOffice request failed.' }, 400); }

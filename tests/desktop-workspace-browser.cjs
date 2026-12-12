@@ -14,6 +14,12 @@ let state = { members: [me], levels: initialLevels, rewards: initialRewards, gui
   ] }], teamsInvites: [{ id: 'test-teams', audience: 'all', projects: [], memberIds: [], title: 'Test channel', url: 'https://teams.live.com/' }] };
 export const isSupabaseConfigured = true;
 export const supabase = { functions: { async invoke(name, { body }) {
+  if (body.action === 'list_agents') return { data: { agents: [] }, error: null };
+  if (body.action === 'connect_agent') return { data: { agent: { id: 'test-agent', name: body.name, email: body.email,
+    permission: body.permission, responsible_member_id: body.responsibleMemberId, monthly_cost_eur: Number(body.monthlyCost), status: 'active' } }, error: null };
+  if (body.action === 'update_agent') return { data: { agent: { id: 'test-agent', name: 'Dot', email: 'dot@example.com',
+    permission: 'None', responsible_member_id: 'qa', monthly_cost_eur: 20, status: body.status } }, error: null };
+  if (body.action === 'delete_agent') return { data: { ok: true }, error: null };
   if (name === 'upwork-oauth') return { data: { snapshot: { connected: false, contracts: [], timeEntries: [], profile: null } }, error: null };
   if (name === 'github-integration' || name === 'steam-integration') return { data: { snapshot: { connected: false } }, error: null };
   const replies = {
@@ -81,6 +87,22 @@ export const supabase = { functions: { async invoke(name, { body }) {
     await desktop.getByRole('heading', { name: 'GDPR test' }).waitFor();
     await nav.getByRole('button', { name: 'People' }).click();
     await desktop.getByRole('heading', { name: 'People', exact: true }).waitFor();
+    await desktop.locator('summary').filter({ hasText: 'Enroll User' }).click();
+    await desktop.getByRole('button', { name: 'Connect Agent', exact: true }).click();
+    const form = desktop.getByRole('dialog', { name: 'Connect Agent' });
+    await form.getByLabel('Name', { exact: true }).fill('Dot');
+    await form.getByLabel('Email', { exact: true }).fill('dot@example.com');
+    await form.getByLabel('Responsible person', { exact: true }).selectOption('qa');
+    await form.getByLabel('Monthly cost (EUR)', { exact: true }).fill('20');
+    await form.getByRole('button', { name: 'Connect Agent', exact: true }).click();
+    const agent = desktop.locator('.hr-agent-card').filter({ hasText: 'Dot' });
+    await agent.waitFor();
+    assert.match(await agent.innerText(), /Taylor/);
+    await agent.getByLabel('Status for Dot').selectOption('suspended');
+    await desktop.waitForFunction(() => document.querySelector('[aria-label="Status for Dot"]')?.value === 'suspended');
+    desktop.once('dialog', dialog => dialog.accept());
+    await agent.getByRole('button', { name: 'Delete Dot' }).click();
+    await agent.waitFor({ state: 'detached' });
     await desktop.getByRole('button', { name: /Taylor.*QA-1/ }).click();
     assert.equal(await nav.isVisible(), true);
     await noOverflow(desktop);

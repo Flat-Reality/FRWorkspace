@@ -74,6 +74,7 @@ import { SeasonalIcon } from './SeasonalTheme';
 import { callWorkspaceApi } from './storage';
 import { documentAction, OfficeSignatures } from './OfficeSignatures';
 import { DesktopCollapse, DesktopNavigation } from './DesktopNavigation';
+import { HrAgentActions, HrAgents } from './HrAgents';
 import type { DesktopGroup } from './DesktopNavigation';
 import { confirmPartnerOnboarding, PAYMENT_CENTER_URL, usePartnerPayment } from './partnerOnboarding';
 import type { PartnerPayment } from './partnerOnboarding';
@@ -3776,6 +3777,7 @@ function HrAdmin({
   const [tab, setTab] = useState<HrTab>('overview');
   const [search, setSearch] = useState('');
   const [showSuspendedUsers, setShowSuspendedUsers] = useState(false);
+  const [isConnectingAgent, setIsConnectingAgent] = useState(false);
   const [isOnboarding, setIsOnboarding] = useState(() => window.location.hash === '#/hr/onboarding');
   const selectedMember = members.find((member) => member.id === selectedMemberId) ?? null;
   const filteredMembers = members.filter((member) => [member.fullName, member.preferredName, member.employmentId, member.jobRole].join(' ').toLowerCase().includes(search.toLowerCase()));
@@ -3830,7 +3832,7 @@ function HrAdmin({
                 <p className="desktop-omit text-sm font-semibold uppercase tracking-[0.14em] text-forest">HR</p>
                 <h1 className="mt-3 text-3xl font-semibold">People</h1>
               </div>
-              <button className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-ink px-4 text-sm font-medium text-white" onClick={() => { window.location.hash = '/hr/onboarding'; setIsOnboarding(true); }}><Plus size={17} />Add User</button>
+              <HrAgentActions enroll={() => { window.location.hash = '/hr/onboarding'; setIsOnboarding(true); }} connect={() => setIsConnectingAgent(true)} />
             </div>
             <label className="mt-5 flex h-11 items-center gap-3 rounded-lg border border-line px-3">
               <Search size={18} className="text-zinc-400" />
@@ -3845,6 +3847,8 @@ function HrAdmin({
             </button>
             {showSuspendedUsers && <PeopleGroup title="Suspended Users" members={suspendedMembers} onSelect={selectMember} />}
           </section>
+          <HrAgents people={members.map(member => ({ id: member.id, name: displayName(member), suspended: member.status === 'suspended' }))}
+            token={getStoredSession()?.token} search={search} creating={isConnectingAgent} onClose={() => setIsConnectingAgent(false)} />
         </>
       ) : (
         <MemberEditor

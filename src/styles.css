@@ -100,6 +100,16 @@ button {
   padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
 }
 
+.hr-agent-card {
+  background-image: linear-gradient(115deg, rgb(var(--color-paper)), rgb(90 117 228 / .12), rgb(143 85 213 / .15), rgb(57 163 154 / .13), rgb(var(--color-paper)));
+  background-size: 260% 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hr-agent-card { animation: hr-agent-sheen 12s ease-in-out infinite alternate; }
+  @keyframes hr-agent-sheen { to { background-position: 100% 0; } }
+}
+
 .animate-panel {
   animation: panel-in 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
