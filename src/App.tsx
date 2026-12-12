@@ -3847,7 +3847,8 @@ function HrAdmin({
             </button>
             {showSuspendedUsers && <PeopleGroup title="Suspended Users" members={suspendedMembers} onSelect={selectMember} />}
           </section>
-          <HrAgents people={members.map(member => ({ id: member.id, name: displayName(member), suspended: member.status === 'suspended' }))}
+          <HrAgents people={members.map(member => ({ id: member.id, name: displayName(member), suspended: member.status === 'suspended',
+            avatar: member.githubAvatarUrl, hasEntra: Boolean(member.entraEmail || member.entraObjectId) }))}
             token={getStoredSession()?.token} search={search} creating={isConnectingAgent} onClose={() => setIsConnectingAgent(false)} />
         </>
       ) : (

@@ -2,6 +2,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 import { timesheetAction } from './timesheet-store.ts';
 import { emailAdmin } from './email-admin.ts';
 import { officeAction } from './office.ts';
+import { deleteAgentEntra, provisionAgentEntra } from './agent-entra.ts';
 import { officeDocuments } from './office-documents.ts';
 import { chatgptMcp } from './chatgpt-mcp.ts';
 import { chatgptOAuth } from './chatgpt-oauth.ts';
@@ -1248,18 +1249,56 @@ Deno.serve(async (request) => {
       }
     }
 
-    if (['list_agents', 'connect_agent', 'update_agent', 'delete_agent'].includes(action)) {
+    if (['list_agents', 'connect_agent', 'update_agent', 'provision_agent_entra', 'delete_agent'].includes(action)) {
       if (!context.actor.isAdmin || context.actor.status === 'suspended') return json({ error: 'Administrator access is required.' }, 403);
-      const fields = 'id,name,email,permission,responsible_member_id,monthly_cost_eur,status';
+      const fields = 'id,name,email,permission,responsible_member_id,monthly_cost_eur,status,entra_upn';
       if (action === 'list_agents') {
         const { data, error } = await supabase.from('workspace_agents').select(fields).order('created_at');
         if (error) return json({ error: 'Could not load agents.' }, 500);
         return json({ agents: data });
       }
       if (action !== 'connect_agent' && (typeof body.id !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(body.id))) return json({ error: 'Invalid agent ID.' }, 400);
+      async function reserveAgent(id: string, provisioning = false) {
+        const now = new Date();
+        const lease = new Date(+now + 120000).toISOString();
+        const reservation = await supabase.from('workspace_agents')
+          .update({ entra_operation_until: lease, ...(provisioning ? { entra_provision_requested: true } : {}) })
+          .eq('id', id).or('entra_operation_until.is.null,entra_operation_until.lt.' + now.toISOString())
+          .select('id,entra_object_id,entra_provision_requested').maybeSingle();
+        if (reservation.error) throw reservation.error;
+        return { row: reservation.data, lease };
+      }
+      async function releaseAgent(id: string, lease: string) {
+        await supabase.from('workspace_agents').update({ entra_operation_until: null }).eq('id', id).eq('entra_operation_until', lease);
+      }
+      async function linkAgent(id: string, name: string) {
+        const { row, lease } = await reserveAgent(id, true);
+        if (!row) return null;
+        try {
+          const identity = await provisionAgentEntra(id, name, await getGraphAccessToken());
+          const result = await supabase.from('workspace_agents').update(identity).eq('id', id).eq('entra_operation_until', lease).select(fields).single();
+          if (!result.error) return result.data;
+        } catch { /* The HR row remains available for an explicit retry. */ }
+        finally { await releaseAgent(id, lease); }
+        return null;
+      }
+      if (action === 'provision_agent_entra') {
+        const { data, error } = await supabase.from('workspace_agents').select(fields).eq('id', body.id).maybeSingle();
+        if (error || !data) return json({ error: 'Agent not found.' }, 404);
+        const agent = data.entra_upn ? data : await linkAgent(data.id, data.name);
+        return agent ? json({ agent }) : json({ error: 'Could not create or verify the disabled Entra account. Check Microsoft Graph and retry.' }, 502);
+      }
       if (action === 'delete_agent') {
-        const { error } = await supabase.from('workspace_agents').delete().eq('id', body.id);
-        return error ? json({ error: 'Could not delete the agent.' }, 500) : json({ ok: true });
+        const { row, lease } = await reserveAgent(body.id);
+        if (!row) return json({ error: 'Agent not found or an Entra operation is in progress.' }, 409);
+        try {
+          if (row.entra_provision_requested || row.entra_object_id) {
+            try { await deleteAgentEntra(row.id, row.entra_object_id, await getGraphAccessToken()); }
+            catch { return json({ error: 'Could not remove the Entra account. The HR record was kept.' }, 502); }
+          }
+          const { error } = await supabase.from('workspace_agents').delete().eq('id', row.id).eq('entra_operation_until', lease);
+          return error ? json({ error: 'Could not delete the agent.' }, 500) : json({ ok: true });
+        } finally { await releaseAgent(row.id, lease); }
       }
       if (action === 'update_agent' && Object.hasOwn(body, 'status')) {
         if (!['active', 'paused', 'suspended'].includes(body.status)) return json({ error: 'Invalid agent status.' }, 400);
@@ -1283,7 +1322,10 @@ Deno.serve(async (request) => {
       const query = action === 'connect_agent' ? supabase.from('workspace_agents').insert(values) : supabase.from('workspace_agents').update(values).eq('id', body.id);
       const { data, error } = await query.select(fields).maybeSingle();
       if (error) return json({ error: 'Could not save the agent.' }, 500);
-      return data ? json({ agent: data }, action === 'connect_agent' ? 201 : 200) : json({ error: 'Agent not found.' }, 404);
+      if (!data) return json({ error: 'Agent not found.' }, 404);
+      if (action !== 'connect_agent') return json({ agent: data });
+      const agent = await linkAgent(data.id, name);
+      return json({ agent: agent || data, warning: agent ? undefined : 'Agent saved. Entra account creation needs a retry.' }, 201);
     }
 
     if (action === 'office') {

@@ -1,19 +1,37 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Bot, ChevronDown, Pencil, Trash2, UserPlus } from 'lucide-react';
-import { callWorkspaceApi } from './storage';
+import { callWorkspaceApi, getEntraAvatar } from './storage';
 
 const permissions = ['None', 'Read only', 'Read & write'] as const;
 const statuses = { active: 'Active', paused: 'Paused', suspended: 'Suspended' } as const;
 type Agent = {
   id: string; name: string; email: string; permission: typeof permissions[number];
-  responsible_member_id: string; monthly_cost_eur: number; status: keyof typeof statuses;
+  responsible_member_id: string; monthly_cost_eur: number; status: keyof typeof statuses; entra_upn?: string | null;
 };
-type Person = { id: string; name: string; suspended: boolean };
+type Person = { id: string; name: string; suspended: boolean; hasEntra: boolean; avatar?: string };
 type Changes = { name: string; email: string; permission: string; responsibleMemberId: string; monthlyCost: string };
 const button = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-line bg-paper px-3 text-sm font-semibold disabled:opacity-50';
 const input = 'min-h-11 w-full rounded-lg border border-line bg-paper px-3';
 const euro = new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR' });
+
+function AgentOwner({ person, token }: { person?: Person; token?: string }) {
+  const [avatar, setAvatar] = useState('');
+  const id = person?.id;
+  const hasEntra = person?.hasEntra;
+  useEffect(() => {
+    if (!id || !token || !hasEntra) return;
+    let active = true;
+    void getEntraAvatar(token, id).then(url => { if (active) setAvatar(url); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [id, token, hasEntra]);
+  const name = person?.name ?? 'Former member';
+  return <span className="flex min-w-0 items-center gap-1.5 font-medium" title={`Responsible person: ${name}`}>
+    {avatar || person?.avatar ? <img src={avatar || person?.avatar} alt="" className="h-5 w-5 shrink-0 rounded-full object-cover" /> :
+      <span aria-hidden="true" className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-paper text-[9px]">{name.split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase()}</span>}
+    <span className="break-words">{name}</span>
+  </span>;
+}
 
 export function HrAgentActions({ enroll, connect }: { enroll: () => void; connect: () => void }) {
   const menu = useRef<HTMLDetailsElement>(null);
@@ -65,15 +83,16 @@ export function HrAgents({ people, token, search, creating, onClose }: {
       ? previous.map(item => item.id === agent.id ? agent : item) : [...(previous ?? []), agent]);
   }
   async function save(values: Changes) {
-    const { agent } = await callWorkspaceApi<{ agent: Agent }>({
+    const { agent, warning } = await callWorkspaceApi<{ agent: Agent; warning?: string }>({
       action: editing ? 'update_agent' : 'connect_agent', id: editing?.id, sessionToken: token, ...values,
     });
     replace(agent);
+    setError(warning ?? '');
     setEditing(undefined);
     onClose();
   }
   async function mutate(agent: Agent, status?: Agent['status']) {
-    if (busy || (!status && !window.confirm(`Permanently delete the HR record for ${agent.name}?`))) return;
+    if (busy || (!status && !window.confirm(`Delete ${agent.name} from HR and remove its associated Entra account, if any?`))) return;
     setBusy(agent.id);
     setError('');
     try {
@@ -85,6 +104,13 @@ export function HrAgents({ people, token, search, creating, onClose }: {
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not update the agent.'); }
     finally { setBusy(''); }
   }
+  async function provision(agent: Agent) {
+    setBusy(agent.id);
+    setError('');
+    try { replace((await callWorkspaceApi<{ agent: Agent }>({ action: 'provision_agent_entra', id: agent.id, sessionToken: token })).agent); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not create the Entra account.'); }
+    finally { setBusy(''); }
+  }
   const visible = agents?.filter(agent => `${agent.name} ${agent.email}`.toLowerCase().includes(search.trim().toLowerCase()));
   return <section className="grid gap-3" aria-labelledby="hr-agents-title">
     <h2 id="hr-agents-title" className="flex items-center gap-2 text-lg font-semibold"><Bot size={19} />Agents</h2>
@@ -92,22 +118,24 @@ export function HrAgents({ people, token, search, creating, onClose }: {
     {!agents && !error && <p role="status" className="text-sm text-zinc-500">Loading agents...</p>}
     {visible?.length === 0 && <p className="text-sm text-zinc-500">{search.trim() ? 'No matching agents.' : 'No agents connected.'}</p>}
     <div className="grid gap-3 xl:grid-cols-2">
-      {visible?.map(agent => <article key={agent.id} className="hr-agent-card grid min-w-0 gap-4 rounded-lg border border-line bg-paper p-4">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-line bg-paper text-forest"><Bot size={21} /></span>
+      {visible?.map(agent => <article key={agent.id} className="hr-agent-card grid min-w-0 gap-2 rounded-lg border border-line bg-paper p-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-line bg-paper text-forest"><Bot size={17} /></span>
           <div className="min-w-0 flex-1 break-words"><h3 className="font-semibold">{agent.name}</h3><p className="text-sm text-zinc-600">{agent.email}</p></div>
           <strong className="shrink-0 text-sm">{euro.format(agent.monthly_cost_eur)} <span className="font-normal text-zinc-600">/ mo</span></strong>
         </div>
-        <dl className="grid min-w-0 grid-cols-2 gap-3 text-sm">
-          <div><dt className="text-zinc-500">Declared permission</dt><dd className="font-medium">{agent.permission}</dd></div>
-          <div className="min-w-0 break-words"><dt className="text-zinc-500">Responsible person</dt><dd className="font-medium">{people.find(person => person.id === agent.responsible_member_id)?.name ?? 'Former member'}</dd></div>
-        </dl>
-        <div className="flex flex-wrap items-center gap-2">
-          <select className={button} aria-label={`Status for ${agent.name}`} value={agent.status} disabled={Boolean(busy)} onChange={event => void mutate(agent, event.target.value as Agent['status'])}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <AgentOwner key={agent.responsible_member_id} token={token} person={people.find(person => person.id === agent.responsible_member_id)} />
+          <span className="text-zinc-600" title="Declared permission">{agent.permission === 'None' ? 'No permissions' : agent.permission}</span>
+          {agent.entra_upn && <span className="text-zinc-600" title={agent.entra_upn}>Entra ID · Sign-in blocked</span>}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <select className={button + ' !min-h-8'} aria-label={`Status for ${agent.name}`} value={agent.status} disabled={Boolean(busy)} onChange={event => void mutate(agent, event.target.value as Agent['status'])}>
             {Object.entries(statuses).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
-          <button type="button" className={button} onClick={() => setEditing(agent)} aria-label={`Edit ${agent.name}`} title="Edit agent"><Pencil size={16} /></button>
-          <button type="button" className={button + ' text-red-600'} disabled={Boolean(busy)} onClick={() => void mutate(agent)} aria-label={`Delete ${agent.name}`} title="Delete agent"><Trash2 size={16} /></button>
+          <button type="button" className={button + ' !h-8 !min-h-8 !w-8 !p-0'} disabled={Boolean(busy)} onClick={() => setEditing(agent)} aria-label={`Edit ${agent.name}`} title="Edit agent"><Pencil size={15} /></button>
+          <button type="button" className={button + ' !h-8 !min-h-8 !w-8 !p-0 text-red-600'} disabled={Boolean(busy)} onClick={() => void mutate(agent)} aria-label={`Delete ${agent.name}`} title="Delete agent"><Trash2 size={15} /></button>
+          {!agent.entra_upn && <button type="button" className={button + ' !min-h-8'} disabled={Boolean(busy)} onClick={() => void provision(agent)}>Create Entra ID</button>}
         </div>
       </article>)}
     </div>
