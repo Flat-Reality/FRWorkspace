@@ -18,7 +18,7 @@ export function EOffice({ member, entraIconUrl, desktopSection }: { member: Work
     const section = desktopSection === 'review' && !member.isAdmin ? 'documents' : desktopSection;
     return <div className="grid min-w-0 gap-5">
       <header className="desktop-page-heading">
-        <p>HR</p><h1>{section === 'review' ? 'Review Queue' : section === 'timeOff' ? 'Time Off' : 'My Documents'}</h1>
+        <p>HR</p><h1>{section === 'review' ? 'Review Queue' : section === 'timeOff' ? 'Time Off' : 'Sign Documents'}</h1>
       </header>
       {section !== 'timeOff' && <OfficeSignatures key={section} member={member} entraIcon={entraIconUrl || entraIcon} desktopScope={section === 'review' ? 'queue' : 'personal'} />}
       {section !== 'documents' && <OfficeWorkspace key={section} member={member} desktopScope={section === 'review' ? 'queue' : 'personal'} />}

@@ -19,6 +19,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   CircleOff,
   Clock,
   ClipboardList,
@@ -702,6 +703,21 @@ function renderTextMarkup(content: string) {
   });
 }
 
+function useDesktopViewport() {
+  const [desktop, setDesktop] = useState(() => matchMedia('(min-width: 1024px)').matches);
+  useEffect(() => {
+    const query = matchMedia('(min-width: 1024px)');
+    const change = () => setDesktop(query.matches);
+    query.addEventListener('change', change);
+    return () => query.removeEventListener('change', change);
+  }, []);
+  return desktop;
+}
+
+function ConnectionState({ active, label }: { active: boolean; label?: string }) {
+  return <span className="integration-state" data-connected={active || Boolean(label)}>{label || (active ? 'Connected' : 'Not connected')}</span>;
+}
+
 export default function App() {
   const policyDocuments = [
     { title: 'Team Charter', url: 'https://1drv.ms/w/c/2b1c38e256a936a9/IQDn35eFILQoTZ7AfsJW3f7aARc5m-xSdAoPlfW5SOy7giQ?e=dARb0t' },
@@ -732,20 +748,15 @@ export default function App() {
   const [profileTab, setProfileTab] = useState<ProfileTab>('profile');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [adminFocusMode, setAdminFocusMode] = useState(false);
-  const [desktop, setDesktop] = useState(() => matchMedia('(min-width: 1024px)').matches);
+  const desktop = useDesktopViewport();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [libraryTab, setLibraryTab] = useState<'documents' | 'repositories' | 'installs'>('documents');
   const [desktopAdmin, setDesktopAdmin] = useState<AdminModule>(() => window.location.hash.startsWith('#/hr') ? 'hr' : 'home');
   const [hrSection, setHrSection] = useState<'documents' | 'timeOff' | 'review'>(() => {
     if (location.hash.startsWith('#/hr/time-off')) return 'timeOff';
     if (location.hash.startsWith('#/hr/review') || new URLSearchParams(location.hash.split('?')[1]).has('review')) return 'review';
     return 'documents';
   });
-  useEffect(() => {
-    const query = matchMedia('(min-width: 1024px)');
-    const change = () => setDesktop(query.matches);
-    query.addEventListener('change', change);
-    return () => query.removeEventListener('change', change);
-  }, []);
   const [loginError, setLoginError] = useState('');
   const [isEntraLoginPending, setIsEntraLoginPending] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
@@ -974,14 +985,18 @@ export default function App() {
     ['teams', UsersRound, 'Teams Invites'], ['email', Mail, 'Workspace Email'], ['logs', FileText, 'Audit Log'],
     ['supabase', ExternalLink, 'Supabase'],
   ] as const).map(([id, icon, label]) => ({ id: 'admin-' + id, icon, label, onSelect: () => id === 'supabase' ? window.open('https://supabase.com/dashboard/project/kcsxspifrkuhbdmfahoy', '_blank', 'noopener,noreferrer') : openAdmin(id) }));
+  const visibleTeamInvites = currentMember ? teamsInvites.filter(invite => canSeeTeamsInvite(currentMember, invite)) : [];
+  const teamsSetupPending = Boolean(currentMember && currentMember.status !== 'suspended' && visibleTeamInvites.length && (
+    !currentMember.teamsPersonalEmail || (currentMember.teamsSetupStep ?? 1) < 3 ||
+    visibleTeamInvites.some(invite => !currentMember.teamsOpenedInviteIds?.includes(invite.id))
+  ));
   const desktopGroups: DesktopGroup[] = currentMember?.status === 'suspended' ? [] : [
     { label: 'Work', icon: BriefcaseBusiness, items: [
       { id: 'schedule', label: 'Timesheet', icon: CalendarDays, onSelect: () => setView('schedule') },
       { id: 'workRecords', label: 'Work Records', icon: ClipboardList, onSelect: () => setView('workRecords') },
-      { id: 'files', label: 'Files', icon: Folder, onSelect: () => setView('files') },
     ] },
     { label: 'HR', icon: UsersRound, items: [
-      { id: 'hr-documents', label: 'My Documents', icon: FileCheck2, onSelect: () => openHr('documents') },
+      { id: 'hr-documents', label: 'Sign Documents', icon: FileCheck2, onSelect: () => openHr('documents') },
       { id: 'hr-timeOff', label: 'Time Off', icon: CalendarDays, onSelect: () => openHr('timeOff') },
       ...(currentMember?.isAdmin ? [
         { id: 'admin-hr', label: 'People', icon: UsersRound, onSelect: () => openAdmin('hr') },
@@ -989,9 +1004,9 @@ export default function App() {
       ] : []),
     ] },
     { label: 'Resources', icon: BookOpen, items: [
+      { id: 'files', label: 'SharePoint', icon: Folder, onSelect: () => { setLibraryTab('documents'); setView('files'); } },
       { id: 'guides', label: 'Guide', icon: BookOpen, onSelect: () => setView('guides') },
-      { id: 'teamAccess', label: 'Teams Access', icon: MessageCircle, onSelect: () => setView('teamAccess') },
-      { id: 'installs', label: 'Installs', icon: Download, onSelect: () => setView('installs') },
+      ...(!teamsSetupPending ? [{ id: 'teamAccess', label: 'Teams Access', icon: MessageCircle, onSelect: () => setView('teamAccess') }] : []),
     ] },
     ...(currentMember?.isAdmin ? [{ label: 'Admin', icon: ShieldCheck, items: adminItems }] : []),
   ];
@@ -1422,8 +1437,9 @@ export default function App() {
 
           {desktop ? <DesktopNavigation
             home={{ id: 'dashboard', label: 'Home', icon: LayoutDashboard, onSelect: () => setView('dashboard') }}
+            setup={teamsSetupPending ? { id: 'teamAccess', label: 'Teams Access', icon: MessageCircle, image: TEAMS_ICON, onSelect: () => setView('teamAccess') } : undefined}
             groups={desktopGroups}
-            current={view === 'admin' ? 'admin-' + desktopAdmin : view === 'eoffice' ? 'hr-' + hrSection : view === 'signedDocuments' ? 'hr-documents' : view}
+            current={view === 'admin' ? 'admin-' + desktopAdmin : view === 'eoffice' ? 'hr-' + hrSection : view === 'signedDocuments' ? 'hr-documents' : view === 'installs' ? 'files' : view}
             collapsed={sidebarCollapsed} onCollapse={() => setSidebarCollapsed(value => !value)}
           /> : <nav className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-1">
             {navItems.map(([key, Icon, label]) => (
@@ -1486,6 +1502,7 @@ export default function App() {
               openDocuments={() => openHr('documents')}
               openHrQueue={() => openHr('review')}
               trackingActive={Boolean(timesheet.data.timer)}
+              teamsSetupPending={teamsSetupPending}
               openProfileSkills={() => {
                 setProfileTab('skills');
                 setView('profile');
@@ -1508,10 +1525,17 @@ export default function App() {
           {view === 'workRecords' && <WorkRecordsPage member={currentMember} records={workRecords.filter((record) => record.memberId === currentMember.id)} setWorkRecords={updateWorkRecords} />}
           {view === 'signedDocuments' && <div className="grid gap-4"><SignedDocuments member={currentMember} />{currentMember.status !== 'suspended' && getStoredSession()?.authMethod === 'entra' && <OfficeSignatures member={currentMember} entraIcon={ENTRA_ICON} archiveOnly />}</div>}
           {view === 'eoffice' && <EOffice key={currentMember.id} member={currentMember} entraIconUrl={ENTRA_ICON} desktopSection={desktop ? hrSection : undefined} />}
-          {view === 'files' && <FilesPage member={currentMember} fileProjects={fileProjects} setFileProjects={setFileProjects} />}
+          {view === 'files' && !desktop && <FilesPage member={currentMember} fileProjects={fileProjects} setFileProjects={setFileProjects} />}
+          {desktop && (view === 'files' || view === 'installs') && <div className="desktop-library">
+            <header className="desktop-page-heading"><h1>SharePoint</h1></header>
+            <nav className="desktop-section-tabs" aria-label="SharePoint library">
+              {([['documents', 'Documents'], ['repositories', 'Repositories'], ['installs', 'Downloads']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={(view === 'installs' ? 'installs' : libraryTab) === id} onClick={() => { setLibraryTab(id); setView('files'); }}>{label}</button>)}
+            </nav>
+            {view === 'installs' || libraryTab === 'installs' ? <InstallsPage member={currentMember} /> : <FilesPage member={currentMember} fileProjects={fileProjects} setFileProjects={setFileProjects} desktopFilter={libraryTab} key={libraryTab} />}
+          </div>}
           {view === 'teamAccess' && (currentMember.status === 'suspended' ? <Placeholder title="Teams Access" text="This account no longer has access to team channels." /> : <TeamAccessPage member={currentMember} invites={teamsInvites} updateMember={updateCurrentMember} />)}
           {view === 'benefits' && <Placeholder title="Benefits" text="We are working on integrating this feature into Workspace!" />}
-          {view === 'installs' && <InstallsPage member={currentMember} />}
+          {view === 'installs' && !desktop && <InstallsPage member={currentMember} />}
           {view === 'guides' && <Guides pages={guidePages} />}
           {view === 'admin' && currentMember.isAdmin && currentMember.status !== 'suspended' && (
             <Admin
@@ -1729,6 +1753,7 @@ function Dashboard({
   openDocuments,
   openHrQueue,
   trackingActive,
+  teamsSetupPending,
   openProfileSkills,
 }: {
   member: WorkspaceMember;
@@ -1744,6 +1769,7 @@ function Dashboard({
   openDocuments: () => void;
   openHrQueue: () => void;
   trackingActive: boolean;
+  teamsSetupPending: boolean;
   openProfileSkills: () => void;
 }) {
   const [isGitHubConnecting, setIsGitHubConnecting] = useState(false);
@@ -1816,22 +1842,26 @@ function Dashboard({
         <h1 className="mt-3 text-3xl font-semibold md:text-5xl">Welcome back, {displayName(member)}</h1>
       </section>
 
-      {desktop && !isSuspended && <section className="desktop-attention">
+      {desktop && !isSuspended && <div className="desktop-home-grid">
+      <section className="desktop-attention">
         <h2>Needs attention</h2>
         <div className="desktop-action-list">
           {pendingUserRequest && <button type="button" onClick={() => setView('workRecords')}><AlertTriangle size={19} /><span><strong>Explanation requested</strong><small>Work Records</small></span><ChevronDown size={16} /></button>}
           {payment && payment !== 'unavailable' && payment !== 'approved' && (payment === 'pending'
             ? <div className="desktop-action-status"><WalletCards size={19} /><span><strong>Payment information submitted</strong><small>Waiting for approval</small></span></div>
             : <a href={PAYMENT_CENTER_URL} target="_blank" rel="noopener noreferrer"><WalletCards size={19} /><span><strong>Set up payment information</strong><small>Payment Center</small></span><ExternalLink size={16} /></a>)}
-          {!member.onboarding.completed && !hasSignedOnboardingDocs && isIndependentPartner(member) && <button type="button" onClick={openDocuments}><FileCheck2 size={19} /><span><strong>NDA and GDPR</strong><small>My Documents</small></span><ChevronDown size={16} /></button>}
+          {!member.onboarding.completed && !hasSignedOnboardingDocs && isIndependentPartner(member) && <button type="button" onClick={openDocuments}><FileCheck2 size={19} /><span><strong>NDA and GDPR</strong><small>Sign Documents</small></span><ChevronDown size={16} /></button>}
+          {teamsSetupPending && <button type="button" onClick={() => setView('teamAccess')}><img src={TEAMS_ICON} width={21} height={21} alt="" /><span><strong>Finish Teams setup</strong><small>Teams Access</small></span><ChevronDown size={16} /></button>}
           {member.isAdmin && <button type="button" onClick={openHrQueue}><ClipboardList size={19} /><span><strong>HR review queue</strong><small>Signatures and time-off requests</small></span><ChevronDown size={16} /></button>}
-          {!pendingUserRequest && !(payment && payment !== 'unavailable' && payment !== 'approved') && (member.onboarding.completed || hasSignedOnboardingDocs || !isIndependentPartner(member)) && !member.isAdmin && <p>No pending actions shown.</p>}
+          {!teamsSetupPending && !pendingUserRequest && !(payment && payment !== 'unavailable' && payment !== 'approved') && (member.onboarding.completed || hasSignedOnboardingDocs || !isIndependentPartner(member)) && !member.isAdmin && <p>You’re all caught up.</p>}
         </div>
-      </section>}
-
-      {desktop && !isSuspended && <section className="desktop-action-list" aria-label="Timesheet">
-        <button type="button" onClick={() => setView('schedule')}><Timer size={19} /><span><strong>Timesheet</strong><small>{trackingActive ? 'Tracking in progress' : 'Open your work log'}</small></span><ChevronDown size={16} /></button>
-      </section>}
+      </section>
+      <section className="desktop-time-card" aria-label="Timesheet">
+        <div className="desktop-time-icon"><Timer size={23} /></div>
+        <div><h2>Timesheet</h2><p>{trackingActive ? 'Tracking in progress' : 'No active timer'}</p></div>
+        <button type="button" onClick={() => setView('schedule')}>Open Timesheet <ChevronRight size={16} /></button>
+      </section>
+      </div>}
 
       {!isSuspended && isCoreTeam(member) && Boolean(member.entraEmail.trim()) && !member.entraSetupCompleted && (
         <section className="rounded-xl border border-amber-300 bg-amber-50 p-6 shadow-soft">
@@ -1918,9 +1948,9 @@ function Dashboard({
                   </div>
                 ))}
               </div>
-              <button type="button" onClick={() => setView('teamAccess')} className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg border border-line bg-paper px-4 text-sm font-semibold hover:border-forest hover:text-forest">
+              {(!desktop || teamsSetupPending) && <button type="button" onClick={() => setView('teamAccess')} className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg border border-line bg-paper px-4 text-sm font-semibold hover:border-forest hover:text-forest">
                 <img className="h-5 w-5 object-contain" src={TEAMS_ICON} alt="" />Set up Teams Access
-              </button>
+              </button>}
               {onboardingMessage && <p className="mt-3 text-sm font-medium text-red-600">{onboardingMessage}</p>}
             </div>
           </div>
@@ -1974,7 +2004,7 @@ function Dashboard({
         </section>
       )}
 
-      {!isSuspended && <section className="grid gap-4 lg:grid-cols-[1.5fr_1fr]">
+      {!isSuspended && <section className="desktop-home-rewards grid gap-4 lg:grid-cols-[1.5fr_1fr]">
         <div className="rounded-xl border border-line bg-paper p-6 shadow-soft">
           <div className="flex items-start justify-between gap-4">
             <div>
@@ -2008,14 +2038,14 @@ function Dashboard({
 
       <Section title={desktop ? 'Shortcuts' : 'Jump To'}>
         <div className="desktop-shortcuts grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {[...visibleJumpLinks].sort((a, b) => a.order - b.order).map((link) => {
+          {[...visibleJumpLinks].filter(link => !desktop || !(link.internalView === 'installs' || (teamsSetupPending && link.internalView === 'teamAccess'))).sort((a, b) => a.order - b.order).map((link) => {
             const Icon = iconMap[link.icon] ?? BookOpen;
             const content = (
               <>
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-mist text-zinc-700">
                   <SeasonalIcon name={link.icon} fallback={Icon} size={19}>{link.icon === 'Teams' ? <img className="h-6 w-6 object-contain" src={TEAMS_ICON} alt="" /> : undefined}</SeasonalIcon>
                 </span>
-                <span className="font-medium">{desktop && !isSuspended && link.internalView === 'signedDocuments' ? 'My Documents' : link.title}</span>
+                <span className="font-medium">{desktop && link.internalView === 'files' ? 'SharePoint' : desktop && !isSuspended && link.internalView === 'signedDocuments' ? 'Sign Documents' : link.title}</span>
               </>
             );
             if (link.title === 'Social Benefits') return desktop ? null : <button key={link.id} type="button" className="flex min-h-20 items-center gap-4 rounded-xl border border-line bg-paper p-4 text-left shadow-soft">{content}</button>;
@@ -2023,12 +2053,14 @@ function Dashboard({
               return (
                 <button key={link.id} className="flex min-h-20 items-center gap-4 rounded-xl border border-line bg-paper p-4 text-left shadow-soft transition hover:-translate-y-0.5" onClick={() => desktop && !isSuspended && link.internalView === 'signedDocuments' ? openDocuments() : setView(link.internalView as View)}>
                   {content}
+                  {desktop && <ChevronRight size={15} className="desktop-shortcut-arrow" aria-hidden="true" />}
                 </button>
               );
             }
             return (
               <a key={link.id} className="flex min-h-20 items-center gap-4 rounded-xl border border-line bg-paper p-4 shadow-soft transition hover:-translate-y-0.5" href={link.url} target={link.url.startsWith('http') ? '_blank' : undefined} rel="noreferrer">
                 {content}
+                {desktop && <ExternalLink size={15} className="desktop-shortcut-arrow" aria-hidden="true" />}
               </a>
             );
           })}
@@ -2194,6 +2226,7 @@ function ProjectCards({ member }: { member: WorkspaceMember }) {
 }
 
 function Profile({ member, avatarUrl, records, upwork, upworkStatus, refreshUpwork, updateCurrentMember, onLogout, setView, tab, setTab }: { member: WorkspaceMember; avatarUrl: string; records: WorkRecord[]; upwork: UpworkSnapshot; upworkStatus: string; refreshUpwork: () => void; updateCurrentMember: (changes: Partial<WorkspaceMember>) => void; onLogout: () => void; setView: (view: View) => void; tab: ProfileTab; setTab: (tab: ProfileTab) => void }) {
+  const desktop = useDesktopViewport();
   const independent = isIndependentPartner(member);
   const payment = usePartnerPayment(member.id, independent && member.status !== 'suspended', getStoredSession()?.token)?.payment;
   const [isUpworkBusy, setIsUpworkBusy] = useState(false);
@@ -2288,9 +2321,12 @@ function Profile({ member, avatarUrl, records, upwork, upworkStatus, refreshUpwo
     {tab === 'contact' && <div className="grid gap-5"><section className="grid gap-4 rounded-xl border border-line bg-paper p-6 shadow-soft md:grid-cols-2"><Field label="Employment ID" value={member.employmentId} disabled onChange={() => undefined} /><Field label="Full Name" value={member.fullName} disabled onChange={() => undefined} /><Field label="Preferred Name" value={member.preferredName} onChange={(value) => updateCurrentMember({ preferredName: value })} /><Field label="Entra ID Email" value={member.entraEmail} disabled onChange={() => undefined} /><Field label="Personal Email" value={member.personalEmail} disabled onChange={() => undefined} /><Field label="Phone Number" value={member.phoneNumber} onChange={(value) => updateCurrentMember({ phoneNumber: value })} /><Field label="Slack Tag" value={member.slackTag ?? ''} disabled onChange={() => undefined} /><Field label="Time Zone" value={member.timeZone} onChange={(value) => updateCurrentMember({ timeZone: value })} /><Field label="Portfolio" value={member.portfolio} onChange={(value) => updateCurrentMember({ portfolio: value })} /></section><a className="flex items-center justify-between rounded-xl border border-line bg-paper p-5 shadow-soft" href="https://join.slack.com/t/flatrealityeu/shared_invite/zt-3eeknccsz-MWbN2vlNbRNwu3blGs11kw" target="_blank" rel="noreferrer"><span><span className="block font-semibold">Need to change something else?</span><span className="mt-1 block text-sm text-zinc-500">Contact your manager via Slack.</span></span><span className="rounded-lg bg-[#4A154B] px-4 py-2 text-sm font-semibold text-white">Open Slack</span></a></div>}
     {tab === 'payments' && <div className="grid gap-5"><section className="flex items-center justify-between rounded-xl border border-line bg-paper p-6 shadow-soft"><div><p className="text-sm font-semibold text-zinc-500">Withheld Balance</p><p className="mt-2 text-sm text-zinc-500">Workspace reconciliation balance</p></div><strong className="text-4xl">{formatEuroAmount(member.withheldBalance)}</strong></section><section className="rounded-xl border border-line bg-paper p-6 shadow-soft"><h2 className="text-xl font-semibold">Payment Center</h2><p className="mt-2 text-zinc-600">Update your payout and supplier information securely.</p><a className="mt-5 inline-flex h-11 items-center rounded-lg bg-ink px-4 text-sm font-semibold text-white" href="https://payments.flatreality.eu/" target="_blank" rel="noreferrer">Open Payment Center</a>{isUpworkContract(member) && <a className="ml-4 inline-flex text-sm font-medium text-forest" href="https://www.upwork.com/nx/payments/disbursement-methods" target="_blank" rel="noreferrer">Open Upwork Payments</a>}</section></div>}
     {tab === 'skills' && <><SkillsPanel member={member} editable updateMember={updateCurrentMember} />{independent && member.status !== 'suspended' && !member.onboarding.completed && !member.onboarding.skillsReviewed && <button type="button" className="min-h-11 justify-self-start rounded-lg bg-forest px-4 text-sm font-semibold text-white" onClick={() => updateCurrentMember({ onboarding: { ...member.onboarding, skillsReviewed: true } })}>Mark skills as reviewed</button>}</>}
-    {tab === 'integrations' && <div className="grid gap-4"><section className="flex flex-col justify-between gap-4 rounded-xl border border-line bg-paper p-5 shadow-soft sm:flex-row sm:items-center"><div className="flex items-center gap-4"><img className="h-11 w-11" src={ENTRA_ICON} alt="" /><div><h2 className="font-semibold">Microsoft Entra ID</h2><p className="mt-1 text-sm text-zinc-500">{member.entraEmail || 'Not connected'}</p></div></div>{member.entraEmail && <a className="rounded-lg bg-[#1686c8] px-4 py-2 text-sm font-semibold text-white" href="https://mysignins.microsoft.com/security-info" target="_blank" rel="noreferrer">SSO Settings</a>}</section>{(isIndependentPartner(member) || partner) && <section className="flex flex-col justify-between gap-4 rounded-xl border border-line bg-paper p-5 shadow-soft sm:flex-row sm:items-center"><div><h2 className="font-semibold">Upwork</h2><p className="mt-1 text-sm text-zinc-500">{!upwork.connected && isUpworkProfileUrl(member.upworkUrl) ? 'Manual Upwork profile linked.' : upworkStatus || upwork.message || 'Synchronize partner contracts and payments.'}</p></div><div className="flex flex-wrap gap-2">{upwork.connected ? <button className="rounded-lg border border-line px-4 py-2 text-sm font-semibold" disabled={isUpworkBusy} onClick={() => void removeUpworkConnection()}>Disconnect</button> : <button className="inline-flex items-center gap-2 rounded-lg bg-black px-4 py-2 text-sm font-semibold text-white" disabled={isUpworkBusy} onClick={() => void beginUpworkConnection()}><img className="h-5 w-auto brightness-0 invert" src={publicAsset('resources/logos/upworklogo.webp')} alt="" />Connect Upwork</button>}<button className="rounded-lg bg-[#7F00FF] px-4 py-2 text-sm font-semibold text-white" onClick={openManualUpwork}>{isUpworkProfileUrl(member.upworkUrl) ? 'Edit' : 'Having trouble?'}</button></div></section>}<section className="flex flex-col justify-between gap-4 rounded-xl border border-line bg-paper p-5 shadow-soft sm:flex-row sm:items-center"><div className="flex min-w-0 items-center gap-4">{github.avatarUrl ? <img className="h-11 w-11 rounded-full object-cover" src={github.avatarUrl} alt="" /> : <Github size={38} />}<div className="min-w-0"><h2 className="font-semibold">GitHub</h2><p className="mt-1 truncate text-sm text-zinc-500">{github.connected ? `@${github.username} · ${github.membershipState === 'active' ? 'Organization access active' : github.membershipState === 'pending' ? 'Organization invitation pending' : 'Access needs attention'}` : 'Connect your developer identity and project repositories.'}</p>{(githubMessage || github.syncError) && <p className="mt-1 text-sm text-amber-700">{githubMessage || github.syncError}</p>}</div></div>{github.connected ? <div className="flex shrink-0 flex-wrap gap-2"><a className="rounded-lg bg-[#24292f] px-4 py-2 text-sm font-semibold text-white" href={github.profileUrl} target="_blank" rel="noreferrer">Open GitHub</a><button className="rounded-lg border border-red-200 px-4 py-2 text-sm font-semibold text-red-600" disabled={isGitHubBusy} onClick={() => void removeGitHubConnection()}>Disconnect</button></div> : <button className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-[#24292f] px-4 py-2 text-sm font-semibold text-white" disabled={isGitHubBusy} onClick={() => void beginGitHubConnection()}><Github size={18} />Connect GitHub</button>}</section></div>}
-    {tab === 'integrations' && <ChatgptConnection session={getStoredSession()} />}
-    {tab === 'integrations' && <div className="grid gap-4"><div className="flex items-center gap-3 pt-2"><span className="flex h-10 w-10 items-center justify-center rounded-lg bg-forest/10 text-forest"><Gift size={21} /></span><div><h2 className="text-xl font-semibold">Autogrant Packages</h2><p className="text-sm text-zinc-500">Link your Steam identity for project packages and developer access.</p></div></div><section className="flex flex-col justify-between gap-4 rounded-xl border border-line bg-paper p-5 shadow-soft sm:flex-row sm:items-center"><div className="flex min-w-0 items-center gap-4"><span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black"><img className="h-full w-full object-contain" src={publicAsset('resources/logos/steam.jpg')} alt="" /></span><div className="min-w-0"><h3 className="font-semibold">Steamworks</h3><p className="mt-1 text-sm text-zinc-500">{steam.connected ? (steam.packageStatus === 'ready' ? 'Autogrant packages ready.' : 'Connected · Ready for Steamworks group assignment.') : 'Connect Steam to prepare automatic project package access.'}</p>{steamMessage && <p className={`mt-1 text-sm ${steamMessage.includes('connected') ? 'text-emerald-700' : 'text-amber-700'}`}>{steamMessage}</p>}</div></div>{steam.connected ? <div className="flex shrink-0 flex-wrap gap-2"><a className="rounded-lg bg-black px-4 py-2 text-sm font-semibold text-white" href={steam.profileUrl} target="_blank" rel="noreferrer">Open Steam</a><button className="rounded-lg border border-red-200 px-4 py-2 text-sm font-semibold text-red-600" disabled={isSteamBusy} onClick={() => void removeSteamConnection()}>Disconnect</button></div> : <button className="inline-flex h-11 shrink-0 items-center justify-center gap-3 rounded-lg bg-black px-5 text-sm font-semibold text-white disabled:opacity-60" disabled={isSteamBusy} onClick={() => void beginSteamConnection()}><img className="h-6 w-6 object-contain" src={publicAsset('resources/logos/steamworks.png')} alt="" />{isSteamBusy ? 'Connecting...' : 'Connect Steamworks'}</button>}</section></div>}
+    {tab === 'integrations' && <div className="profile-integrations">
+      {desktop && <header className="integration-heading"><h2>Connected services</h2></header>}
+      <div className="integration-provider-list grid gap-4"><section className="flex flex-col justify-between gap-4 rounded-xl border border-line bg-paper p-5 shadow-soft sm:flex-row sm:items-center"><div className="flex items-center gap-4"><img className="h-11 w-11" src={ENTRA_ICON} alt="" /><div><h2 className="font-semibold">Microsoft Entra ID</h2><ConnectionState active={Boolean(member.entraSetupCompleted)} /><p className="mt-1 text-sm text-zinc-500">{member.entraEmail || 'Not connected'}</p></div></div>{member.entraEmail && <a className="rounded-lg bg-[#1686c8] px-4 py-2 text-sm font-semibold text-white" href="https://mysignins.microsoft.com/security-info" target="_blank" rel="noreferrer">SSO Settings</a>}</section>{(isIndependentPartner(member) || partner) && <section className="flex flex-col justify-between gap-4 rounded-xl border border-line bg-paper p-5 shadow-soft sm:flex-row sm:items-center"><div className="integration-provider-copy">{desktop && <span className="integration-logo integration-upwork"><img src={publicAsset('resources/logos/upworklogo.webp')} alt="" /></span>}<div><h2 className="font-semibold">Upwork</h2><ConnectionState active={upwork.connected} label={!upwork.connected && isUpworkProfileUrl(member.upworkUrl) ? "Profile linked" : undefined} /><p className="mt-1 text-sm text-zinc-500">{!upwork.connected && isUpworkProfileUrl(member.upworkUrl) ? 'Manual Upwork profile linked.' : upworkStatus || upwork.message || 'Synchronize partner contracts and payments.'}</p></div></div><div className="flex flex-wrap gap-2">{upwork.connected ? <button className="rounded-lg border border-line px-4 py-2 text-sm font-semibold" disabled={isUpworkBusy} onClick={() => void removeUpworkConnection()}>Disconnect</button> : <button className="inline-flex items-center gap-2 rounded-lg bg-black px-4 py-2 text-sm font-semibold text-white" disabled={isUpworkBusy} onClick={() => void beginUpworkConnection()}><img className="h-5 w-auto brightness-0 invert" src={publicAsset('resources/logos/upworklogo.webp')} alt="" />Connect Upwork</button>}<button className="rounded-lg bg-[#7F00FF] px-4 py-2 text-sm font-semibold text-white" onClick={openManualUpwork}>{isUpworkProfileUrl(member.upworkUrl) ? 'Edit' : 'Having trouble?'}</button></div></section>}<section className="flex flex-col justify-between gap-4 rounded-xl border border-line bg-paper p-5 shadow-soft sm:flex-row sm:items-center"><div className="flex min-w-0 items-center gap-4">{github.avatarUrl ? <img className="h-11 w-11 rounded-full object-cover" src={github.avatarUrl} alt="" /> : <Github size={38} />}<div className="min-w-0"><h2 className="font-semibold">GitHub</h2><ConnectionState active={github.connected} /><p className="mt-1 truncate text-sm text-zinc-500">{github.connected ? `@${github.username} · ${github.membershipState === 'active' ? 'Organization access active' : github.membershipState === 'pending' ? 'Organization invitation pending' : 'Access needs attention'}` : 'Connect your developer identity and project repositories.'}</p>{(githubMessage || github.syncError) && <p className="mt-1 text-sm text-amber-700">{githubMessage || github.syncError}</p>}</div></div>{github.connected ? <div className="flex shrink-0 flex-wrap gap-2"><a className="rounded-lg bg-[#24292f] px-4 py-2 text-sm font-semibold text-white" href={github.profileUrl} target="_blank" rel="noreferrer">Open GitHub</a><button className="rounded-lg border border-red-200 px-4 py-2 text-sm font-semibold text-red-600" disabled={isGitHubBusy} onClick={() => void removeGitHubConnection()}>Disconnect</button></div> : <button className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-[#24292f] px-4 py-2 text-sm font-semibold text-white" disabled={isGitHubBusy} onClick={() => void beginGitHubConnection()}><Github size={18} />Connect GitHub</button>}</section></div>
+      <ChatgptConnection session={getStoredSession()} />
+      <div className="integration-packages grid gap-4"><div className="flex items-center gap-3 pt-2"><span className="flex h-10 w-10 items-center justify-center rounded-lg bg-forest/10 text-forest"><Gift size={21} /></span><div><h2 className="text-xl font-semibold">Autogrant Packages</h2><p className="text-sm text-zinc-500">Link your Steam identity for project packages and developer access.</p></div></div><section className="flex flex-col justify-between gap-4 rounded-xl border border-line bg-paper p-5 shadow-soft sm:flex-row sm:items-center"><div className="flex min-w-0 items-center gap-4"><span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black"><img className="h-full w-full object-contain" src={publicAsset('resources/logos/steam.jpg')} alt="" /></span><div className="min-w-0"><h3 className="font-semibold">Steamworks</h3><ConnectionState active={steam.connected} /><p className="mt-1 text-sm text-zinc-500">{steam.connected ? (steam.packageStatus === 'ready' ? 'Autogrant packages ready.' : 'Connected · Ready for Steamworks group assignment.') : 'Connect Steam to prepare automatic project package access.'}</p>{steamMessage && <p className={`mt-1 text-sm ${steamMessage.includes('connected') ? 'text-emerald-700' : 'text-amber-700'}`}>{steamMessage}</p>}</div></div>{steam.connected ? <div className="flex shrink-0 flex-wrap gap-2"><a className="rounded-lg bg-black px-4 py-2 text-sm font-semibold text-white" href={steam.profileUrl} target="_blank" rel="noreferrer">Open Steam</a><button className="rounded-lg border border-red-200 px-4 py-2 text-sm font-semibold text-red-600" disabled={isSteamBusy} onClick={() => void removeSteamConnection()}>Disconnect</button></div> : <button className="inline-flex h-11 shrink-0 items-center justify-center gap-3 rounded-lg bg-black px-5 text-sm font-semibold text-white disabled:opacity-60" disabled={isSteamBusy} onClick={() => void beginSteamConnection()}><img className="h-6 w-6 object-contain" src={publicAsset('resources/logos/steamworks.png')} alt="" />{isSteamBusy ? 'Connecting...' : 'Connect Steamworks'}</button>}</section></div>
+    </div>}
     {isManualUpworkOpen && <div className="fixed inset-0 z-[80] grid place-items-end bg-ink/35 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="manual-upwork-title"><form className="w-full max-w-md rounded-xl border border-line bg-paper p-5 shadow-soft" onSubmit={(event) => { event.preventDefault(); saveManualUpwork(); }}><div className="flex items-start justify-between gap-4"><div><p className="text-sm font-semibold uppercase tracking-[0.14em] text-[#7F00FF]">Partner Identity</p><h2 id="manual-upwork-title" className="mt-2 text-2xl font-semibold">Add your Upwork profile</h2><p className="mt-2 text-sm leading-6 text-zinc-600">Use your public profile URL while direct Upwork connection is unavailable.</p></div><button className="text-sm font-medium text-zinc-500" type="button" onClick={() => setIsManualUpworkOpen(false)}>Close</button></div><label className="mt-5 grid gap-2"><span className="text-sm font-medium text-zinc-600">Upwork profile URL</span><input className="h-12 rounded-lg border border-line bg-paper px-4 outline-none transition focus:border-[#7F00FF] focus:ring-4 focus:ring-[#7F00FF]/10" type="url" autoFocus placeholder="https://www.upwork.com/freelancers/~..." value={manualUpworkUrl} onChange={(event) => { setManualUpworkUrl(event.target.value); setManualUpworkError(''); }} /></label>{manualUpworkError && <p className="mt-3 text-sm text-red-600">{manualUpworkError}</p>}<div className="mt-5 flex flex-wrap gap-2"><button className="h-11 rounded-lg bg-[#7F00FF] px-4 text-sm font-semibold text-white" type="submit">Save profile</button>{member.upworkUrl && <button className="h-11 rounded-lg border border-line px-4 text-sm font-semibold text-zinc-600" type="button" onClick={() => { updateCurrentMember({ upworkUrl: '' }); setManualUpworkUrl(''); setIsManualUpworkOpen(false); }}>Remove</button>}</div></form></div>}
     <div className="flex flex-wrap gap-3 lg:hidden"><button className="rounded-lg border border-line px-4 py-2 text-sm font-semibold" onClick={() => setView('dashboard')}>Home</button><button className="rounded-lg border border-red-200 px-4 py-2 text-sm font-semibold text-red-600" onClick={onLogout}>Log Out</button></div>
   </div>;
@@ -3321,10 +3357,11 @@ function TeamAccessPage({ member, invites, updateMember }: { member: WorkspaceMe
   </div>;
 }
 
-function FilesPage({ member, fileProjects, setFileProjects }: { member: WorkspaceMember; fileProjects: FileProject[]; setFileProjects: Dispatch<SetStateAction<FileProject[]>> }) {
+function FilesPage({ member, fileProjects, setFileProjects, desktopFilter }: { member: WorkspaceMember; fileProjects: FileProject[]; setFileProjects: Dispatch<SetStateAction<FileProject[]>>; desktopFilter?: 'documents' | 'repositories' }) {
   const [activeProjectId, setActiveProjectId] = useState('');
   const [newProjectName, setNewProjectName] = useState('');
-  const [draft, setDraft] = useState({ title: '', url: '', type: 'Document file' as FileResourceType });
+  const defaultResourceType: FileResourceType = desktopFilter === 'repositories' ? 'GitHub resource' : 'Document file';
+  const [draft, setDraft] = useState({ title: '', url: '', type: defaultResourceType });
   const [editingId, setEditingId] = useState('');
 
   function addProject() {
@@ -3346,7 +3383,7 @@ function FilesPage({ member, fileProjects, setFileProjects }: { member: Workspac
           : project,
       ),
     );
-    setDraft({ title: '', url: '', type: 'Document file' });
+    setDraft({ title: '', url: '', type: defaultResourceType });
     setActiveProjectId('');
   }
 
@@ -3371,8 +3408,8 @@ function FilesPage({ member, fileProjects, setFileProjects }: { member: Workspac
       <p className="desktop-omit text-sm font-semibold uppercase tracking-[0.14em] text-forest">Workspace Files</p>
       <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-semibold">Files</h1>
-          <p className="mt-2 text-sm text-zinc-600">Shared documents and GitHub resources for workspace projects.</p>
+          {desktopFilter ? <h2 className="text-xl font-semibold">{desktopFilter === 'repositories' ? 'Project repositories' : 'Project documents'}</h2> : <h1 className="text-3xl font-semibold">Files</h1>}
+          {!desktopFilter && <p className="mt-2 text-sm text-zinc-600">Shared documents and GitHub resources for workspace projects.</p>}
         </div>
         {member.isAdmin && (
           <div className="flex gap-2">
@@ -3385,7 +3422,7 @@ function FilesPage({ member, fileProjects, setFileProjects }: { member: Workspac
       </div>
 
       <div className="mt-6 grid gap-6">
-        {fileProjects.map((project) => (
+        {fileProjects.map(source => ({ ...source, resources: desktopFilter ? source.resources.filter(resource => resource.type === defaultResourceType) : source.resources })).map((project) => (
           <div key={project.id} className="grid gap-3">
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-xl font-semibold">{project.name}</h2>
@@ -3399,7 +3436,7 @@ function FilesPage({ member, fileProjects, setFileProjects }: { member: Workspac
               <div className="grid gap-2 rounded-xl border border-line bg-mist p-4 sm:grid-cols-[1fr_1fr_180px_auto]">
                 <input className="rounded-lg border border-line bg-white px-3 py-2 text-sm" value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="Document title" />
                 <input className="rounded-lg border border-line bg-white px-3 py-2 text-sm" value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} placeholder="Document URL" />
-                <select className="rounded-lg border border-line bg-white px-3 py-2 text-sm" value={draft.type} onChange={(event) => setDraft({ ...draft, type: event.target.value as FileResourceType })}>
+                <select disabled={Boolean(desktopFilter)} className="rounded-lg border border-line bg-white px-3 py-2 text-sm" value={draft.type} onChange={(event) => setDraft({ ...draft, type: event.target.value as FileResourceType })}>
                   <option>Document file</option>
                   <option>GitHub resource</option>
                 </select>
@@ -3409,7 +3446,7 @@ function FilesPage({ member, fileProjects, setFileProjects }: { member: Workspac
               </div>
             )}
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className={`grid gap-3 sm:grid-cols-2${desktopFilter ? ' desktop-library-entries' : ''}`}>
               {project.resources.length ? (
                 project.resources.map((resource) => {
                   const Icon = resource.type === 'GitHub resource' ? Github : FileText;

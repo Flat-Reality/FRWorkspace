@@ -8,11 +8,14 @@ const me = { ...emptyMember, id: 'qa', fullName: 'Taylor Morgan', preferredName:
   employmentId: 'QA-1', jobRole: 'Developer', status: 'active', isAdmin: window.qaAdmin,
   contractType: 'CORE TEAM', benefitPrograms: ['FR Partners'], entraSetupCompleted: true };
 let state = { members: [me], levels: initialLevels, rewards: initialRewards, guidePages: initialGuidePages,
-  workRecords: [], scheduleShifts: [], scheduleCompletions: [], fileProjects: [], teamsInvites: [] };
+  workRecords: [], scheduleShifts: [], scheduleCompletions: [], fileProjects: [{ id: 'test-project', name: 'Test Project', resources: [
+    { id: 'doc', type: 'Document file', title: 'Project guide', url: 'https://example.com/doc' },
+    { id: 'repo', type: 'GitHub resource', title: 'Game repository', url: 'https://github.com/example/game' },
+  ] }], teamsInvites: [{ id: 'test-teams', audience: 'all', projects: [], memberIds: [], title: 'Test channel', url: 'https://teams.live.com/' }] };
 export const isSupabaseConfigured = true;
 export const supabase = { functions: { async invoke(name, { body }) {
   if (name === 'upwork-oauth') return { data: { snapshot: { connected: false, contracts: [], timeEntries: [], profile: null } }, error: null };
-  if (name === 'github-oauth' || name === 'steam-oauth') return { data: { snapshot: { connected: false } }, error: null };
+  if (name === 'github-integration' || name === 'steam-integration') return { data: { snapshot: { connected: false } }, error: null };
   const replies = {
     load: { state }, policy_status: { consentRequired: false }, save: { entraSyncWarnings: [] },
     office: { requests: [], members: [] }, office_documents: { documents: [
@@ -51,7 +54,25 @@ export const supabase = { functions: { async invoke(name, { body }) {
       throw error;
     });
     await noOverflow(desktop);
-    await nav.getByRole('button', { name: 'My Documents' }).click();
+    const teamsSetup = nav.getByRole('button', { name: 'Teams Access', exact: true });
+    assert.equal(await teamsSetup.locator('img').count(), 1);
+    await teamsSetup.click();
+    await desktop.getByRole('textbox', { name: 'Microsoft account email' }).fill('test@example.com');
+    await desktop.getByRole('button', { name: 'Request access', exact: true }).click();
+    await desktop.getByRole('button', { name: 'Continue', exact: true }).click();
+    const invites = desktop.locator('a[href^="https://teams.live.com/"]');
+    for (const invite of await invites.all()) await invite.click();
+    await nav.getByRole('button', { name: 'Resources', exact: true }).click();
+    await teamsSetup.waitFor();
+    assert.equal(await teamsSetup.locator('img, svg').count(), 0);
+    await nav.getByRole('button', { name: 'SharePoint', exact: true }).click();
+    await desktop.getByRole('link', { name: 'Project guide' }).waitFor();
+    assert.equal(await desktop.getByRole('link', { name: 'Game repository' }).count(), 0);
+    await desktop.getByRole('button', { name: 'Repositories', exact: true }).click();
+    await desktop.getByRole('link', { name: 'Game repository' }).waitFor();
+    await desktop.getByRole('button', { name: 'Downloads', exact: true }).click();
+    await desktop.getByText('Steamworks.NET', { exact: true }).waitFor();
+    await nav.getByRole('button', { name: 'Sign Documents' }).click();
     await desktop.getByRole('heading', { name: 'NDA test' }).waitFor();
     assert.equal(await desktop.getByRole('heading', { name: 'GDPR test' }).count(), 0);
     await desktop.getByRole('button', { name: 'Waiting for HR' }).click();
@@ -71,6 +92,10 @@ export const supabase = { functions: { async invoke(name, { body }) {
     for (const label of ['Profile', 'Contact', 'Payments', 'Skills', 'Integrations']) {
       await desktop.locator('.profile-tabs').getByRole('button', { name: label, exact: true }).waitFor();
     }
+    await desktop.locator('.profile-tabs').getByRole('button', { name: 'Integrations' }).click();
+    await desktop.getByRole('heading', { name: 'Connected services' }).waitFor();
+    await desktop.getByRole('heading', { name: 'Steamworks' }).waitFor();
+    await noOverflow(desktop);
     const mobile = await visit(390, false);
     const mobileNav = mobile.locator('.mobile-tabbar');
     assert.deepEqual(await mobileNav.locator('button').allTextContents(), ['Home', 'Timesheet', 'Guide', 'eOffice', 'LevelUp!', 'Profile']);
