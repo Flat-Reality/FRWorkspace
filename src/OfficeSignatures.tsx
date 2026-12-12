@@ -12,9 +12,10 @@ export function documentAction<T>(command: string, data = {}) {
   return callWorkspaceApi<T>({ action: 'office_documents', command, data, sessionToken });
 }
 
-export function OfficeSignatures({ member, entraIcon, archiveOnly = false }: { member: WorkspaceMember; entraIcon: string; archiveOnly?: boolean }) {
+export function OfficeSignatures({ member, entraIcon, archiveOnly = false, desktopScope }: { member: WorkspaceMember; entraIcon: string; archiveOnly?: boolean; desktopScope?: 'personal' | 'queue' }) {
   const [documents, setDocuments] = useState<OfficeDocument[]>([]);
   const [mode, setMode] = useState<'requests' | 'archive'>('requests');
+  const [desktopFilter, setDesktopFilter] = useState<'pending_signer' | 'pending_company' | 'completed'>('pending_signer');
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -60,10 +61,13 @@ export function OfficeSignatures({ member, entraIcon, archiveOnly = false }: { m
   }
   const canSign = selected && (selected.status === 'pending_signer' && selected.member_id === member.id ||
     selected.status === 'pending_company' && member.isAdmin && selected.member_id !== member.id);
-  const results = documents.filter(doc => archiveOnly ? doc.status === 'completed' && doc.member_id === member.id : mode === 'archive' ? doc.status === 'completed' : doc.status !== 'completed');
+  const results = documents.filter(doc => desktopScope === 'queue' ? doc.status === 'pending_company' && doc.member_id !== member.id
+    : desktopScope === 'personal' ? doc.member_id === member.id && doc.status === desktopFilter
+      : archiveOnly ? doc.status === 'completed' && doc.member_id === member.id : mode === 'archive' ? doc.status === 'completed' : doc.status !== 'completed');
   return <section className="grid gap-4 rounded-lg border border-line bg-paper p-5 shadow-soft">
-    <h2 className="flex items-center gap-2 text-xl font-semibold"><FilePenLine size={21} className="text-forest" />Document signatures</h2>
-    {!archiveOnly && <div className="flex flex-wrap gap-2">{([['requests', 'Signature requests'], ['archive', 'Completed signatures']] as const).map(([id, label]) => <button key={id} type="button" className={button} aria-pressed={mode === id} onClick={() => setMode(id)}>{label}</button>)}</div>}
+    <h2 className="flex items-center gap-2 text-xl font-semibold"><FilePenLine size={21} className="text-forest" />{desktopScope === 'queue' ? 'Countersignatures' : 'Document signatures'}</h2>
+    {!archiveOnly && !desktopScope && <div className="flex flex-wrap gap-2">{([['requests', 'Signature requests'], ['archive', 'Completed signatures']] as const).map(([id, label]) => <button key={id} type="button" className={button} aria-pressed={mode === id} onClick={() => setMode(id)}>{label}</button>)}</div>}
+    {desktopScope === 'personal' && <nav className="desktop-section-tabs" aria-label="Document status">{([['pending_signer', 'To sign'], ['pending_company', 'Waiting for HR'], ['completed', 'Signed']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={desktopFilter === id} onClick={() => { setDesktopFilter(id); setSelected(undefined); }}>{label}</button>)}</nav>}
     {status && <p role="status" className="text-sm text-emerald-700">{status}</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {!ready ? <p className="text-sm text-zinc-500">Loading documents...</p> : !results.length && !error ? <p className="text-sm text-zinc-500">No documents in this view.</p> : null}

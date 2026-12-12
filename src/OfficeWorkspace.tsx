@@ -18,9 +18,10 @@ const labels = { pause: 'Pause', mental: 'Mental Health Days', sick: 'Paid Sick 
 const statuses = { pending: 'Awaiting review', approved: 'Approved', rejected: 'Rejected', cancelled: 'Cancelled' };
 const button = 'rounded-lg border border-line px-4 py-2 text-sm font-semibold disabled:opacity-50';
 
-export function OfficeWorkspace({ member }: { member: WorkspaceMember }) {
+export function OfficeWorkspace({ member, desktopScope }: { member: WorkspaceMember; desktopScope?: 'personal' | 'queue' }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [review, setReview] = useState(() => Boolean(member.isAdmin && new URLSearchParams(location.hash.split('?')[1]).has('review')));
+  const [reviewTab, setReview] = useState(() => Boolean(member.isAdmin && new URLSearchParams(location.hash.split('?')[1]).has('review')));
+  const review = Boolean(member.isAdmin && (desktopScope ? desktopScope === 'queue' : reviewTab));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
@@ -60,11 +61,11 @@ export function OfficeWorkspace({ member }: { member: WorkspaceMember }) {
   }
 
   const requests = snapshot?.requests ?? [];
-  const visible = review ? requests : requests.filter(request => request.member_id === member.id);
+  const visible = review ? (desktopScope ? requests.filter(request => request.status === 'pending') : requests) : requests.filter(request => request.member_id === member.id);
   const pendingCount = requests.filter(request => request.status === 'pending').length;
 
   return <section className="grid gap-5">
-    {member.isAdmin && <nav aria-label="Time-away requests" className="flex flex-wrap gap-2">
+    {member.isAdmin && !desktopScope && <nav aria-label="Time-away requests" className="flex flex-wrap gap-2">
       <button type="button" className={button} aria-pressed={!review} onClick={() => setReview(false)}>My requests</button>
       <button type="button" className={button} aria-pressed={review} onClick={() => setReview(true)}>Review queue ({pendingCount})</button>
     </nav>}
@@ -78,7 +79,7 @@ export function OfficeWorkspace({ member }: { member: WorkspaceMember }) {
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       {!error && !snapshot && <p className="text-sm text-zinc-500">Loading requests…</p>}
       {snapshot && !visible.length && <p className="text-sm text-zinc-500">No submitted requests yet.</p>}
-      {visible.map(request => <article key={request.id} className="grid gap-2 rounded-lg border border-line p-4 text-sm">
+      {visible.map(request => <article key={request.id} className={desktopScope ? 'grid gap-2 border-t border-line py-3 text-sm' : 'grid gap-2 rounded-lg border border-line p-4 text-sm'}>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h3 className="font-semibold">{labels[request.kind]}</h3>

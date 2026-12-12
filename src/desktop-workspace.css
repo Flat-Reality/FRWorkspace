@@ -1,0 +1,108 @@
+@media (min-width: 1024px) {
+  .desktop-workspace {
+    --rail-width: 244px;
+    max-width: none;
+    min-height: 100vh;
+    padding: 0;
+    gap: 0;
+    grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  }
+  .desktop-workspace-collapsed { --rail-width: 64px; }
+  .desktop-workspace .workspace-sidebar {
+    top: 0;
+    height: 100dvh;
+    min-width: 0;
+    overflow: auto;
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+    border: 0;
+    border-right: 1px solid rgb(var(--color-line));
+    border-radius: 0;
+    background: rgb(var(--color-mist));
+    padding: 16px 10px 12px;
+    box-shadow: none;
+    animation: none;
+  }
+  .desktop-workspace .workspace-sidebar > :first-child { padding-inline: 5px; }
+  .desktop-workspace .workspace-content { align-content: start; padding: 28px clamp(22px, 3vw, 52px) 48px; }
+  .desktop-workspace .workspace-content > * { animation-delay: 0ms; }
+  .desktop-navigation { display: grid; gap: 4px; padding-top: 12px; }
+  .desktop-nav-group { padding-top: 7px; margin-top: 5px; border-top: 1px solid rgb(var(--color-line)); }
+  .desktop-nav-item {
+    position: relative;
+    display: flex;
+    min-height: 38px;
+    width: 100%;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 9px;
+    border-radius: 6px;
+    text-align: left;
+    color: rgb(var(--color-ink) / .86);
+    font-size: 14px;
+  }
+  .desktop-nav-item svg { flex: none; }
+  .desktop-nav-item:hover, .desktop-collapse:hover { background: rgb(var(--color-ink) / .06); }
+  .desktop-nav-item:focus-visible, .desktop-collapse:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+  .desktop-nav-heading { font-weight: 650; }
+  .desktop-nav-child { padding-left: 19px; }
+  .desktop-nav-chevron { margin-left: auto; }
+  .desktop-nav-chevron.open { transform: rotate(180deg); }
+  .desktop-nav-item[aria-current="page"] { color: rgb(var(--color-ink)); background: rgb(var(--color-ink) / .07); font-weight: 650; }
+  .desktop-nav-item[aria-current="page"]::before { content: ''; position: absolute; inset: 7px auto 7px 0; width: 3px; border-radius: 2px; background: #7f00ff; }
+  .desktop-workspace-collapsed .desktop-nav-heading[data-active="true"]::before { content: ''; position: absolute; inset: 7px auto 7px 0; width: 3px; border-radius: 2px; background: #7f00ff; }
+  .desktop-collapse { display: grid; width: 40px; height: 38px; margin-top: 10px; margin-left: auto; place-items: center; border-radius: 6px; }
+  .desktop-workspace-collapsed :is(.desktop-brand-copy, .desktop-nav-item span, .desktop-nav-chevron, .desktop-save-status, .desktop-signout span, .desktop-account > span, .desktop-account > svg) { display: none; }
+  .desktop-workspace-collapsed .workspace-sidebar { padding-inline: 8px; }
+  .desktop-workspace-collapsed .workspace-sidebar > :first-child { padding-inline: 0; justify-content: center; }
+  .desktop-workspace-collapsed :is(.desktop-nav-item, .desktop-signout, .desktop-account) { justify-content: center; padding-inline: 0; }
+  .desktop-workspace-collapsed .desktop-collapse { margin-inline: auto; }
+  .desktop-page .desktop-omit { display: none; }
+  .desktop-page :is(.workspace-home-heading, .desktop-people-heading) { border: 0; background: none; padding: 0; box-shadow: none; }
+  .desktop-page :is(.workspace-home-heading, .desktop-people-heading) h1, .desktop-page-heading h1 {
+    margin: 0;
+    font-size: 30px;
+    line-height: 1.18;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+  }
+  .desktop-page-heading p { margin-bottom: 6px; font-size: 13px; color: rgb(var(--color-ink) / .64); }
+  .desktop-attention { display: grid; gap: 10px; }
+  .desktop-attention h2 { font-size: 20px; font-weight: 650; }
+  .desktop-action-list, .desktop-resource-list, .desktop-admin-list, .desktop-people-list {
+    overflow: hidden;
+    border: 1px solid rgb(var(--color-line));
+    border-radius: 8px;
+    background: rgb(var(--color-paper));
+  }
+  .desktop-action-list > *, .desktop-resource-list { padding: 12px 16px; }
+  .desktop-action-list > * + * { border-top: 1px solid rgb(var(--color-line)); }
+  .desktop-action-list > :is(button, a, .desktop-action-status) { display: flex; width: 100%; align-items: center; gap: 12px; text-align: left; }
+  .desktop-action-list > :is(button, a):hover { background: rgb(var(--color-ink) / .04); }
+  .desktop-action-list :is(strong, small) { display: block; }
+  .desktop-action-list small { font-size: 13px; color: rgb(var(--color-ink) / .66); }
+  .desktop-action-list svg:last-child:not(:first-child) { margin-left: auto; }
+  .desktop-section-tabs { display: flex; flex-wrap: wrap; gap: 4px 14px; border-bottom: 1px solid rgb(var(--color-line)); }
+  .desktop-section-tabs button { padding: 9px 3px; border-bottom: 2px solid transparent; font-size: 14px; }
+  .desktop-section-tabs button[aria-pressed="true"] { border-color: #7f00ff; font-weight: 650; }
+  .desktop-admin-list, .desktop-people-list { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .desktop-admin-list > button, .desktop-people-list > button {
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+    padding: 12px 16px;
+    box-shadow: none;
+    transform: none;
+  }
+  .desktop-admin-list > button + button, .desktop-people-list > button + button { border-top: 1px solid rgb(var(--color-line)); }
+  .desktop-admin-list > button:hover, .desktop-people-list > button:hover { background: rgb(var(--color-ink) / .045); }
+  .desktop-people-list > button { display: grid; gap: 6px 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr) minmax(70px, .7fr) minmax(80px, .9fr); align-items: center; }
+  .desktop-people-list > button p { margin: 0; overflow-wrap: anywhere; }
+  .desktop-people-list > p { padding: 12px 16px; }
+  .desktop-shortcuts > :is(a, button) { min-height: 60px; padding: 10px; border-radius: 8px; box-shadow: none; overflow-wrap: anywhere; }
+}
+
+@media (min-width: 1024px) and (prefers-reduced-motion: reduce) {
+  .desktop-workspace, .desktop-workspace .workspace-content { transition: none; }
+  .desktop-workspace .workspace-content > * { animation: none; }
+}

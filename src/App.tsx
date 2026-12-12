@@ -72,6 +72,8 @@ import { completedServiceYears } from './tenure';
 import { SeasonalIcon } from './SeasonalTheme';
 import { callWorkspaceApi } from './storage';
 import { documentAction, OfficeSignatures } from './OfficeSignatures';
+import { DesktopCollapse, DesktopNavigation } from './DesktopNavigation';
+import type { DesktopGroup } from './DesktopNavigation';
 import { confirmPartnerOnboarding, PAYMENT_CENTER_URL, usePartnerPayment } from './partnerOnboarding';
 import type { PartnerPayment } from './partnerOnboarding';
 import { EOffice, pendingOfficeDocuments } from './EOffice';
@@ -726,10 +728,24 @@ export default function App() {
   const [isCompletingEntraSetup, setIsCompletingEntraSetup] = useState(false);
   const [hasRememberedEntra, setHasRememberedEntra] = useState(() => window.localStorage.getItem(ENTRA_REMEMBERED_KEY) === '1');
   const [showLegacyLogin, setShowLegacyLogin] = useState(false);
-  const [view, setView] = useState<View>(() => window.location.hash.startsWith('#/eoffice') || sessionStorage.getItem('workspace-office-document') ? 'eoffice' : window.location.hash.startsWith('#/hr') ? 'admin' : 'dashboard');
+  const [view, setView] = useState<View>(() => /^#\/(eoffice|hr\/(documents|time-off|review))\b/.test(location.hash) || sessionStorage.getItem('workspace-office-document') ? 'eoffice' : location.hash.startsWith('#/hr') ? 'admin' : 'dashboard');
   const [profileTab, setProfileTab] = useState<ProfileTab>('profile');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [adminFocusMode, setAdminFocusMode] = useState(false);
+  const [desktop, setDesktop] = useState(() => matchMedia('(min-width: 1024px)').matches);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [desktopAdmin, setDesktopAdmin] = useState<AdminModule>(() => window.location.hash.startsWith('#/hr') ? 'hr' : 'home');
+  const [hrSection, setHrSection] = useState<'documents' | 'timeOff' | 'review'>(() => {
+    if (location.hash.startsWith('#/hr/time-off')) return 'timeOff';
+    if (location.hash.startsWith('#/hr/review') || new URLSearchParams(location.hash.split('?')[1]).has('review')) return 'review';
+    return 'documents';
+  });
+  useEffect(() => {
+    const query = matchMedia('(min-width: 1024px)');
+    const change = () => setDesktop(query.matches);
+    query.addEventListener('change', change);
+    return () => query.removeEventListener('change', change);
+  }, []);
   const [loginError, setLoginError] = useState('');
   const [isEntraLoginPending, setIsEntraLoginPending] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
@@ -941,6 +957,44 @@ export default function App() {
   const mobileNavItems = [...navItems];
   const mobileAdminIndex = mobileNavItems.findIndex(([key]) => key === 'admin');
   mobileNavItems.splice(mobileAdminIndex === -1 ? mobileNavItems.length : mobileAdminIndex, 0, ['profile', UserRound, 'Profile']);
+
+  function openHr(section: typeof hrSection) {
+    setHrSection(section);
+    setView('eoffice');
+  }
+  function openAdmin(module: AdminModule) {
+    if (!currentMember?.isAdmin || currentMember.status === 'suspended') return;
+    if (module === 'hr' && (view !== 'admin' || desktopAdmin !== 'hr')) window.history.replaceState(null, '', '#/hr/');
+    setDesktopAdmin(module);
+    setView('admin');
+  }
+  const adminItems = ([
+    ['partners', Building2, 'Partners™'], ['retainer', BriefcaseBusiness, 'Retainer+'],
+    ['guides', BookOpen, 'Guide editor'], ['levelup', Trophy, 'Rewards settings'],
+    ['teams', UsersRound, 'Teams Invites'], ['email', Mail, 'Workspace Email'], ['logs', FileText, 'Audit Log'],
+    ['supabase', ExternalLink, 'Supabase'],
+  ] as const).map(([id, icon, label]) => ({ id: 'admin-' + id, icon, label, onSelect: () => id === 'supabase' ? window.open('https://supabase.com/dashboard/project/kcsxspifrkuhbdmfahoy', '_blank', 'noopener,noreferrer') : openAdmin(id) }));
+  const desktopGroups: DesktopGroup[] = currentMember?.status === 'suspended' ? [] : [
+    { label: 'Work', icon: BriefcaseBusiness, items: [
+      { id: 'schedule', label: 'Timesheet', icon: CalendarDays, onSelect: () => setView('schedule') },
+      { id: 'workRecords', label: 'Work Records', icon: ClipboardList, onSelect: () => setView('workRecords') },
+      { id: 'files', label: 'Files', icon: Folder, onSelect: () => setView('files') },
+    ] },
+    { label: 'HR', icon: UsersRound, items: [
+      { id: 'hr-documents', label: 'My Documents', icon: FileCheck2, onSelect: () => openHr('documents') },
+      { id: 'hr-timeOff', label: 'Time Off', icon: CalendarDays, onSelect: () => openHr('timeOff') },
+      ...(currentMember?.isAdmin ? [
+        { id: 'admin-hr', label: 'People', icon: UsersRound, onSelect: () => openAdmin('hr') },
+        { id: 'hr-review', label: 'Review Queue', icon: ClipboardList, onSelect: () => openHr('review') },
+      ] : []),
+    ] },
+    { label: 'Resources', icon: BookOpen, items: [
+      { id: 'guides', label: 'Guide', icon: BookOpen, onSelect: () => setView('guides') },
+      { id: 'teamAccess', label: 'Teams Access', icon: MessageCircle, onSelect: () => setView('teamAccess') },
+      { id: 'installs', label: 'Installs', icon: Download, onSelect: () => setView('installs') },
+    ] },
+    ...(currentMember?.isAdmin ? [{ label: 'Admin', icon: ShieldCheck, items: adminItems }] : []),
+  ];
 
   function updateMembers(nextMembers: WorkspaceMember[], nextRecords = workRecords) {
     const reconciled = reconcileWorkspace(nextMembers, nextRecords);
@@ -1354,19 +1408,24 @@ export default function App() {
           )}
         </div>
       )}
-      <div className={`workspace-shell mx-auto grid gap-6 transition-all duration-500 ${adminFocusMode ? 'max-w-none px-0 py-0 lg:grid-cols-[0_minmax(0,1fr)]' : 'max-w-7xl px-4 py-4 lg:grid-cols-[250px_minmax(0,1fr)] lg:px-6'}`}>
+      <div className={`workspace-shell mx-auto grid gap-6 transition-all duration-500 ${adminFocusMode ? 'max-w-none px-0 py-0 lg:grid-cols-[0_minmax(0,1fr)]' : 'max-w-7xl px-4 py-4 lg:grid-cols-[250px_minmax(0,1fr)] lg:px-6'}${desktop && !adminFocusMode ? ' desktop-workspace' + (sidebarCollapsed ? ' desktop-workspace-collapsed' : '') : ''}`}>
         <aside className={`workspace-sidebar hidden rounded-xl border border-line bg-paper p-4 shadow-soft transition-all duration-500 lg:sticky lg:top-5 lg:block lg:h-[calc(100vh-2.5rem)] ${adminFocusMode ? 'pointer-events-none -translate-x-8 overflow-hidden opacity-0' : 'opacity-100'}`}>
           <div className="flex items-center gap-3 border-b border-line pb-4">
             <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-ink text-white">
               <img className="h-6 w-6" src={BRAND_ICON} alt="" />
             </div>
-            <div>
+            <div className="desktop-brand-copy">
               <p className="font-semibold">Flat Reality</p>
               <p className="text-sm text-zinc-500">Workspace</p>
             </div>
           </div>
 
-          <nav className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-1">
+          {desktop ? <DesktopNavigation
+            home={{ id: 'dashboard', label: 'Home', icon: LayoutDashboard, onSelect: () => setView('dashboard') }}
+            groups={desktopGroups}
+            current={view === 'admin' ? 'admin-' + desktopAdmin : view === 'eoffice' ? 'hr-' + hrSection : view === 'signedDocuments' ? 'hr-documents' : view}
+            collapsed={sidebarCollapsed} onCollapse={() => setSidebarCollapsed(value => !value)}
+          /> : <nav className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-1">
             {navItems.map(([key, Icon, label]) => (
               <button
                 key={key}
@@ -1380,9 +1439,9 @@ export default function App() {
                 {key === 'eoffice' && pendingOfficeDocuments(currentMember).length > 0 && <span className="ml-auto h-2.5 w-2.5 shrink-0 rounded-full bg-violet-600" aria-label={`${pendingOfficeDocuments(currentMember).length} pending requests`} />}
               </button>
             ))}
-          </nav>
+          </nav>}
 
-          <button className="mt-6 flex w-full items-center gap-3 rounded-lg border border-line bg-mist p-3 text-left transition hover:border-forest/35 hover:bg-forest/5" onClick={() => setProfileMenuOpen((value) => !value)}>
+          <button aria-label="Profile menu" aria-expanded={profileMenuOpen} className="desktop-account mt-6 flex w-full items-center gap-3 rounded-lg border border-line bg-mist p-3 text-left transition hover:border-forest/35 hover:bg-forest/5" onClick={() => { if (desktop && sidebarCollapsed) setSidebarCollapsed(false); setProfileMenuOpen((value) => !value); }}>
             <ProfileAvatar src={entraAvatarUrl || upworkSnapshot.profile?.photoUrl || currentMember.githubAvatarUrl} name={displayName(currentMember)} size="sm" />
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5 truncate text-sm font-semibold">
@@ -1393,22 +1452,23 @@ export default function App() {
             </span>
             <ChevronDown size={16} className={`shrink-0 text-zinc-400 transition ${profileMenuOpen ? 'rotate-180' : ''}`} />
           </button>
-          {profileMenuOpen && (
+          {profileMenuOpen && (!desktop || !sidebarCollapsed) && (
             <div className="profile-quick-menu mt-2 grid gap-1 rounded-lg border border-line bg-paper p-2 shadow-soft">
               {([['profile', UserRound], ['contact', Contact], ['payments', WalletCards], ['skills', Sparkles], ['integrations', Link2]] as Array<[ProfileTab, LucideIcon]>).map(([key, Icon]) => (
                 <button key={key} className="flex h-9 items-center gap-3 rounded-md px-3 text-left text-sm font-medium capitalize text-zinc-600 hover:bg-mist" onClick={() => { setProfileTab(key); setProfileMenuOpen(false); setView('profile'); }}><Icon size={16} />{key}</button>
               ))}
             </div>
           )}
-          <p className="mt-2 px-1 text-xs text-zinc-500">{saveStatus}</p>
+          <p className="desktop-save-status mt-2 px-1 text-xs text-zinc-500">{saveStatus}</p>
 
-          <button className="mt-4 flex h-10 w-full items-center gap-3 rounded-lg px-3 text-sm font-medium text-zinc-600 hover:bg-mist" onClick={signOut}>
+          <button aria-label="Sign out" className="desktop-signout mt-4 flex h-10 w-full items-center gap-3 rounded-lg px-3 text-sm font-medium text-zinc-600 hover:bg-mist" onClick={signOut}>
             <LogOut size={17} />
-            Sign out
+            <span>Sign out</span>
           </button>
+          {desktop && <DesktopCollapse collapsed={sidebarCollapsed} onClick={() => setSidebarCollapsed(value => !value)} />}
         </aside>
 
-        <div className="workspace-content grid min-w-0 gap-6 transition-all duration-500">
+        <div className={`workspace-content grid min-w-0 gap-6 transition-all duration-500${desktop && view === 'dashboard' ? ' desktop-home' : ''}${desktop && view !== 'profile' ? ' desktop-page' : ''}`}>
           {view === 'dashboard' && currentMember.upworkRequired && !upworkSnapshot.connected ? (
             <UpworkRequiredGate member={currentMember} />
           ) : view === 'dashboard' && (
@@ -1422,6 +1482,10 @@ export default function App() {
               workRecords={workRecords}
               upwork={upworkSnapshot}
               setView={setView}
+              desktop={desktop}
+              openDocuments={() => openHr('documents')}
+              openHrQueue={() => openHr('review')}
+              trackingActive={Boolean(timesheet.data.timer)}
               openProfileSkills={() => {
                 setProfileTab('skills');
                 setView('profile');
@@ -1443,13 +1507,13 @@ export default function App() {
           )}
           {view === 'workRecords' && <WorkRecordsPage member={currentMember} records={workRecords.filter((record) => record.memberId === currentMember.id)} setWorkRecords={updateWorkRecords} />}
           {view === 'signedDocuments' && <div className="grid gap-4"><SignedDocuments member={currentMember} />{currentMember.status !== 'suspended' && getStoredSession()?.authMethod === 'entra' && <OfficeSignatures member={currentMember} entraIcon={ENTRA_ICON} archiveOnly />}</div>}
-          {view === 'eoffice' && <EOffice key={currentMember.id} member={currentMember} entraIconUrl={ENTRA_ICON} />}
+          {view === 'eoffice' && <EOffice key={currentMember.id} member={currentMember} entraIconUrl={ENTRA_ICON} desktopSection={desktop ? hrSection : undefined} />}
           {view === 'files' && <FilesPage member={currentMember} fileProjects={fileProjects} setFileProjects={setFileProjects} />}
           {view === 'teamAccess' && (currentMember.status === 'suspended' ? <Placeholder title="Teams Access" text="This account no longer has access to team channels." /> : <TeamAccessPage member={currentMember} invites={teamsInvites} updateMember={updateCurrentMember} />)}
           {view === 'benefits' && <Placeholder title="Benefits" text="We are working on integrating this feature into Workspace!" />}
           {view === 'installs' && <InstallsPage member={currentMember} />}
           {view === 'guides' && <Guides pages={guidePages} />}
-          {view === 'admin' && currentMember.isAdmin && (
+          {view === 'admin' && currentMember.isAdmin && currentMember.status !== 'suspended' && (
             <Admin
               members={members}
               levels={levels}
@@ -1467,6 +1531,8 @@ export default function App() {
               impersonateMember={impersonateMember}
               resetMemberPassword={resetMemberPassword}
               onFocusModeChange={setAdminFocusMode}
+              desktopModule={desktop ? desktopAdmin : undefined}
+              setDesktopModule={setDesktopAdmin}
             />
           )}
         </div>
@@ -1659,6 +1725,10 @@ function Dashboard({
   workRecords,
   upwork,
   setView,
+  desktop,
+  openDocuments,
+  openHrQueue,
+  trackingActive,
   openProfileSkills,
 }: {
   member: WorkspaceMember;
@@ -1670,6 +1740,10 @@ function Dashboard({
   workRecords: WorkRecord[];
   upwork: UpworkSnapshot;
   setView: (view: View) => void;
+  desktop: boolean;
+  openDocuments: () => void;
+  openHrQueue: () => void;
+  trackingActive: boolean;
   openProfileSkills: () => void;
 }) {
   const [isGitHubConnecting, setIsGitHubConnecting] = useState(false);
@@ -1737,10 +1811,27 @@ function Dashboard({
 
   return (
     <>
-      <section className="rounded-xl border border-line bg-paper p-6 shadow-soft">
-        <p className="text-sm font-semibold uppercase tracking-[0.14em] text-forest">Flat Reality Entertainment Group</p>
+      <section className="workspace-home-heading rounded-xl border border-line bg-paper p-6 shadow-soft">
+        <p className="desktop-omit text-sm font-semibold uppercase tracking-[0.14em] text-forest">Flat Reality Entertainment Group</p>
         <h1 className="mt-3 text-3xl font-semibold md:text-5xl">Welcome back, {displayName(member)}</h1>
       </section>
+
+      {desktop && !isSuspended && <section className="desktop-attention">
+        <h2>Needs attention</h2>
+        <div className="desktop-action-list">
+          {pendingUserRequest && <button type="button" onClick={() => setView('workRecords')}><AlertTriangle size={19} /><span><strong>Explanation requested</strong><small>Work Records</small></span><ChevronDown size={16} /></button>}
+          {payment && payment !== 'unavailable' && payment !== 'approved' && (payment === 'pending'
+            ? <div className="desktop-action-status"><WalletCards size={19} /><span><strong>Payment information submitted</strong><small>Waiting for approval</small></span></div>
+            : <a href={PAYMENT_CENTER_URL} target="_blank" rel="noopener noreferrer"><WalletCards size={19} /><span><strong>Set up payment information</strong><small>Payment Center</small></span><ExternalLink size={16} /></a>)}
+          {!member.onboarding.completed && !hasSignedOnboardingDocs && isIndependentPartner(member) && <button type="button" onClick={openDocuments}><FileCheck2 size={19} /><span><strong>NDA and GDPR</strong><small>My Documents</small></span><ChevronDown size={16} /></button>}
+          {member.isAdmin && <button type="button" onClick={openHrQueue}><ClipboardList size={19} /><span><strong>HR review queue</strong><small>Signatures and time-off requests</small></span><ChevronDown size={16} /></button>}
+          {!pendingUserRequest && !(payment && payment !== 'unavailable' && payment !== 'approved') && (member.onboarding.completed || hasSignedOnboardingDocs || !isIndependentPartner(member)) && !member.isAdmin && <p>No pending actions shown.</p>}
+        </div>
+      </section>}
+
+      {desktop && !isSuspended && <section className="desktop-action-list" aria-label="Timesheet">
+        <button type="button" onClick={() => setView('schedule')}><Timer size={19} /><span><strong>Timesheet</strong><small>{trackingActive ? 'Tracking in progress' : 'Open your work log'}</small></span><ChevronDown size={16} /></button>
+      </section>}
 
       {!isSuspended && isCoreTeam(member) && Boolean(member.entraEmail.trim()) && !member.entraSetupCompleted && (
         <section className="rounded-xl border border-amber-300 bg-amber-50 p-6 shadow-soft">
@@ -1799,7 +1890,7 @@ function Dashboard({
               <div className="flex items-start gap-4">
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-white text-forest shadow-soft"><Sparkles size={22} /></span>
                 <div>
-                  <p className="text-sm font-semibold uppercase tracking-[0.14em] text-forest">Onboarding Journey</p>
+                  <p className="desktop-omit text-sm font-semibold uppercase tracking-[0.14em] text-forest">Onboarding Journey</p>
                   <h2 className="mt-1 text-2xl font-semibold">Complete onboarding</h2>
                   <p className="mt-1 text-sm text-zinc-600">{completedOnboardingSteps} of {onboardingSteps.length} steps completed. Earn 100 XP after confirmation.</p>
                 </div>
@@ -1814,7 +1905,7 @@ function Dashboard({
                       <span className={step.done ? 'font-medium' : 'text-zinc-600'}>{step.label}</span>
                     </div>
                     {step.id === 'payment' && !step.done && <a className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-forest px-4 text-sm font-semibold text-white" href={PAYMENT_CENTER_URL} target="_blank" rel="noopener noreferrer">Payment Center<ExternalLink size={15} /></a>}
-                    {step.id === 'documents' && !step.done && isIndependentPartner(member) && <button type="button" className="min-h-10 rounded-lg border border-line bg-paper px-4 text-sm font-semibold" onClick={() => setView('eoffice')}>Open eOffice</button>}
+                    {step.id === 'documents' && !step.done && isIndependentPartner(member) && <button type="button" className="min-h-10 rounded-lg border border-line bg-paper px-4 text-sm font-semibold" onClick={() => desktop ? openDocuments() : setView('eoffice')}>{desktop ? 'My Documents' : 'Open eOffice'}</button>}
                     {step.id === 'device' && <a className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-line bg-paper px-4 text-sm font-semibold text-forest" href={DEVICE_REGISTRATION_HELP} target="_blank" rel="noopener noreferrer">Learn more<ExternalLink size={15} /></a>}
                     {step.id === 'github' && !step.done && (
                       <button type="button" disabled={isGitHubConnecting} onClick={() => void beginGitHubConnection()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-zinc-950 px-4 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-60">
@@ -1855,7 +1946,7 @@ function Dashboard({
       )}
 
       {!isSuspended && pendingUserRequest && (
-        <section className="rounded-xl border border-red-600 bg-red-600 p-6 text-white shadow-soft">
+        <section className="desktop-omit rounded-xl border border-red-600 bg-red-600 p-6 text-white shadow-soft">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div>
               <p className="text-sm font-semibold uppercase tracking-[0.14em] text-white/80">Action Required</p>
@@ -1915,8 +2006,8 @@ function Dashboard({
         </div>
       </section>}
 
-      <Section title="Jump To">
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <Section title={desktop ? 'Shortcuts' : 'Jump To'}>
+        <div className="desktop-shortcuts grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {[...visibleJumpLinks].sort((a, b) => a.order - b.order).map((link) => {
             const Icon = iconMap[link.icon] ?? BookOpen;
             const content = (
@@ -1924,13 +2015,13 @@ function Dashboard({
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-mist text-zinc-700">
                   <SeasonalIcon name={link.icon} fallback={Icon} size={19}>{link.icon === 'Teams' ? <img className="h-6 w-6 object-contain" src={TEAMS_ICON} alt="" /> : undefined}</SeasonalIcon>
                 </span>
-                <span className="font-medium">{link.title}</span>
+                <span className="font-medium">{desktop && !isSuspended && link.internalView === 'signedDocuments' ? 'My Documents' : link.title}</span>
               </>
             );
-            if (link.title === 'Social Benefits') return <button key={link.id} type="button" className="flex min-h-20 items-center gap-4 rounded-xl border border-line bg-paper p-4 text-left shadow-soft">{content}</button>;
+            if (link.title === 'Social Benefits') return desktop ? null : <button key={link.id} type="button" className="flex min-h-20 items-center gap-4 rounded-xl border border-line bg-paper p-4 text-left shadow-soft">{content}</button>;
             if (link.internalView) {
               return (
-                <button key={link.id} className="flex min-h-20 items-center gap-4 rounded-xl border border-line bg-paper p-4 text-left shadow-soft transition hover:-translate-y-0.5" onClick={() => setView(link.internalView as View)}>
+                <button key={link.id} className="flex min-h-20 items-center gap-4 rounded-xl border border-line bg-paper p-4 text-left shadow-soft transition hover:-translate-y-0.5" onClick={() => desktop && !isSuspended && link.internalView === 'signedDocuments' ? openDocuments() : setView(link.internalView as View)}>
                   {content}
                 </button>
               );
@@ -3277,7 +3368,7 @@ function FilesPage({ member, fileProjects, setFileProjects }: { member: Workspac
 
   return (
     <section className="rounded-xl border border-line bg-paper p-6 shadow-soft">
-      <p className="text-sm font-semibold uppercase tracking-[0.14em] text-forest">Workspace Files</p>
+      <p className="desktop-omit text-sm font-semibold uppercase tracking-[0.14em] text-forest">Workspace Files</p>
       <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-3xl font-semibold">Files</h1>
@@ -3419,7 +3510,7 @@ function InstallsPage({ member }: { member: WorkspaceMember }) {
 
   return (
     <section className="rounded-xl border border-line bg-paper p-4 shadow-soft sm:p-6">
-      <p className="text-sm font-semibold uppercase tracking-[0.14em] text-forest">Workspace Installs</p>
+      <p className="desktop-omit text-sm font-semibold uppercase tracking-[0.14em] text-forest">Workspace Installs</p>
       <h1 className="mt-3 text-3xl font-semibold">Installs</h1>
       <p className="mt-2 text-sm text-zinc-600">Approved development packages and internal software resources.</p>
 
@@ -3507,6 +3598,8 @@ function Admin({
   impersonateMember,
   resetMemberPassword,
   onFocusModeChange,
+  desktopModule,
+  setDesktopModule,
 }: {
   members: WorkspaceMember[];
   levels: Level[];
@@ -3524,10 +3617,14 @@ function Admin({
   impersonateMember: (memberId: string) => void | Promise<void>;
   resetMemberPassword: (memberId: string) => void | Promise<void>;
   onFocusModeChange: (focused: boolean) => void;
+  desktopModule?: AdminModule;
+  setDesktopModule: (module: AdminModule) => void;
 }) {
-  const [module, setModule] = useState<AdminModule>(() => window.location.hash.startsWith('#/hr') ? 'hr' : 'home');
+  const [mobileModule, setMobileModule] = useState<AdminModule>(() => window.location.hash.startsWith('#/hr') ? 'hr' : 'home');
+  const module = desktopModule ?? mobileModule;
+  const setModule = desktopModule === undefined ? setMobileModule : setDesktopModule;
 
-  if (module === 'hr') return <HrAdmin members={members} rewards={rewards} levels={levels} workRecords={workRecords} setMembers={setMembers} setWorkRecords={setWorkRecords} updateWorkspace={updateWorkspace} impersonateMember={impersonateMember} resetMemberPassword={resetMemberPassword} onFocusModeChange={onFocusModeChange} onBack={() => { window.location.hash = ''; setModule('home'); }} />;
+  if (module === 'hr') return <HrAdmin members={members} rewards={rewards} levels={levels} workRecords={workRecords} setMembers={setMembers} setWorkRecords={setWorkRecords} updateWorkspace={updateWorkspace} impersonateMember={impersonateMember} resetMemberPassword={resetMemberPassword} onFocusModeChange={onFocusModeChange} desktop={desktopModule !== undefined} onBack={() => { window.location.hash = ''; setModule('home'); }} />;
   if (module === 'partners') return <AdminPartners members={members} workRecords={workRecords} setMembers={setMembers} onBack={() => setModule('home')} />;
   if (module === 'retainer') return <div className="grid gap-4"><BackButton onBack={() => setModule('home')} /><RetainerAdmin /></div>;
   if (module === 'guides') return <AdminGuides guidePages={guidePages} setGuidePages={setGuidePages} onBack={() => setModule('home')} />;
@@ -3550,11 +3647,11 @@ function Admin({
 
   return (
     <div className="grid gap-6">
-      <section className="rounded-xl border border-line bg-paper p-6 shadow-soft">
-        <p className="text-sm font-semibold uppercase tracking-[0.14em] text-forest">Administration</p>
+      <section className="desktop-people-heading rounded-xl border border-line bg-paper p-6 shadow-soft">
+        <p className="desktop-omit text-sm font-semibold uppercase tracking-[0.14em] text-forest">Administration</p>
         <h1 className="mt-3 text-3xl font-semibold">Workspace Control</h1>
       </section>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="desktop-admin-list grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {modules.map(([key, Icon, title, description]) => (
           <button
             key={key}
@@ -3622,6 +3719,7 @@ function HrAdmin({
   impersonateMember,
   resetMemberPassword,
   onFocusModeChange,
+  desktop,
   onBack,
 }: {
   members: WorkspaceMember[];
@@ -3634,9 +3732,10 @@ function HrAdmin({
   impersonateMember: (memberId: string) => void | Promise<void>;
   resetMemberPassword: (memberId: string) => void | Promise<void>;
   onFocusModeChange: (focused: boolean) => void;
+  desktop: boolean;
   onBack: () => void;
 }) {
-  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(() => desktop ? /^#\/hr\/member\/([^/?#]+)/.exec(location.hash)?.[1] ?? null : null);
   const [tab, setTab] = useState<HrTab>('overview');
   const [search, setSearch] = useState('');
   const [showSuspendedUsers, setShowSuspendedUsers] = useState(false);
@@ -3647,8 +3746,8 @@ function HrAdmin({
   const suspendedMembers = filteredMembers.filter((member) => member.status === 'suspended');
 
   useEffect(() => {
-    onFocusModeChange(Boolean(selectedMemberId) || isOnboarding);
-  }, [selectedMemberId, isOnboarding, onFocusModeChange]);
+    onFocusModeChange((!desktop && Boolean(selectedMemberId)) || isOnboarding);
+  }, [selectedMemberId, isOnboarding, onFocusModeChange, desktop]);
 
   useEffect(() => () => onFocusModeChange(false), [onFocusModeChange]);
 
@@ -3663,6 +3762,11 @@ function HrAdmin({
   function updateMember(changes: Partial<WorkspaceMember>) {
     if (!selectedMember) return;
     setMembers((items) => items.map((member) => (member.id === selectedMember.id ? { ...member, ...changes } : member)));
+  }
+
+  function selectMember(id: string) {
+    if (desktop) window.history.replaceState(null, '', '#/hr/member/' + encodeURIComponent(id));
+    setSelectedMemberId(id);
   }
 
   return (
@@ -3680,13 +3784,13 @@ function HrAdmin({
         />
       ) : (
       <>
-      {!selectedMember && <BackButton onBack={onBack} />}
+      {!selectedMember && !desktop && <BackButton onBack={onBack} />}
       {!selectedMember ? (
         <>
-          <section className="rounded-xl border border-line bg-paper p-4 shadow-soft sm:p-6">
+          <section className="desktop-people-heading rounded-xl border border-line bg-paper p-4 shadow-soft sm:p-6">
             <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
               <div>
-                <p className="text-sm font-semibold uppercase tracking-[0.14em] text-forest">HR</p>
+                <p className="desktop-omit text-sm font-semibold uppercase tracking-[0.14em] text-forest">HR</p>
                 <h1 className="mt-3 text-3xl font-semibold">People</h1>
               </div>
               <button className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-ink px-4 text-sm font-medium text-white" onClick={() => { window.location.hash = '/hr/onboarding'; setIsOnboarding(true); }}><Plus size={17} />Add User</button>
@@ -3696,13 +3800,13 @@ function HrAdmin({
               <input className="w-full outline-none" placeholder="Search users" value={search} onChange={(event) => setSearch(event.target.value)} />
             </label>
           </section>
-          <PeopleGroup title="Core Team" members={visibleMembers.filter((member) => member.contractType === 'CORE TEAM')} onSelect={setSelectedMemberId} />
-          <PeopleGroup title="Independent Partners" members={visibleMembers.filter((member) => member.contractType === 'INDEPENDENT PARTNER')} onSelect={setSelectedMemberId} />
+          <PeopleGroup title="Core Team" members={visibleMembers.filter((member) => member.contractType === 'CORE TEAM')} onSelect={selectMember} />
+          <PeopleGroup title="Independent Partners" members={visibleMembers.filter((member) => member.contractType === 'INDEPENDENT PARTNER')} onSelect={selectMember} />
           <section className="grid gap-3">
             <button className="justify-self-start text-sm font-medium text-forest" onClick={() => setShowSuspendedUsers((value) => !value)}>
               {showSuspendedUsers ? 'Hide suspended users' : 'Show suspended users'}
             </button>
-            {showSuspendedUsers && <PeopleGroup title="Suspended Users" members={suspendedMembers} onSelect={setSelectedMemberId} />}
+            {showSuspendedUsers && <PeopleGroup title="Suspended Users" members={suspendedMembers} onSelect={selectMember} />}
           </section>
         </>
       ) : (
@@ -3730,10 +3834,10 @@ function HrAdmin({
 function PeopleGroup({ title, members, onSelect }: { title: string; members: WorkspaceMember[]; onSelect: (id: string) => void }) {
   return (
     <Section title={title}>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="desktop-people-list grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {members.map((member) => (
           <button key={member.id} className="rounded-xl border border-line bg-paper p-4 text-left shadow-soft transition hover:-translate-y-0.5" onClick={() => onSelect(member.id)}>
-            <p className="inline-flex items-center gap-2 font-semibold">
+            <p className="inline-flex min-w-0 items-center gap-2 font-semibold">
               {displayName(member)}
               <VerifiedMark member={member} size="sm" />
             </p>

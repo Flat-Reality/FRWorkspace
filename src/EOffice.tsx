@@ -10,10 +10,24 @@ export function pendingOfficeDocuments(member: WorkspaceMember) {
   return member.documents.filter((document) => !document.signed);
 }
 
-export function EOffice({ member, entraIconUrl }: { member: WorkspaceMember; entraIconUrl?: string }) {
+export function EOffice({ member, entraIconUrl, desktopSection }: { member: WorkspaceMember; entraIconUrl?: string; desktopSection?: 'documents' | 'timeOff' | 'review' }) {
   const [selected, setSelected] = useState<MemberDocument | null>(null);
   const pending = pendingOfficeDocuments(member);
   const signed = member.documents.filter((document) => document.signed);
+  if (desktopSection && member.status !== 'suspended') {
+    const section = desktopSection === 'review' && !member.isAdmin ? 'documents' : desktopSection;
+    return <div className="grid min-w-0 gap-5">
+      <header className="desktop-page-heading">
+        <p>HR</p><h1>{section === 'review' ? 'Review Queue' : section === 'timeOff' ? 'Time Off' : 'My Documents'}</h1>
+      </header>
+      {section !== 'timeOff' && <OfficeSignatures key={section} member={member} entraIcon={entraIconUrl || entraIcon} desktopScope={section === 'review' ? 'queue' : 'personal'} />}
+      {section !== 'documents' && <OfficeWorkspace key={section} member={member} desktopScope={section === 'review' ? 'queue' : 'personal'} />}
+      {section === 'documents' && member.documents.some(doc => doc.signed && doc.url) && <section className="desktop-resource-list">
+        <h2 className="text-xl font-semibold">Earlier signed documents</h2>
+        {member.documents.filter(doc => doc.signed && doc.url).map(doc => <a key={doc.id} href={doc.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 border-t border-line py-3 text-sm font-medium"><FileCheck2 size={18} />{doc.title}</a>)}
+      </section>}
+    </div>;
+  }
   return <div className="grid min-w-0 gap-6">
     <header><p className="text-sm font-semibold uppercase tracking-[0.14em] text-forest">Workspace</p><h1 className="mt-2 text-3xl font-semibold">eOffice</h1></header>
     {member.status !== 'suspended' && <OfficeWorkspace member={member} />}

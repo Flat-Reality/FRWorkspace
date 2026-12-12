@@ -1,0 +1,85 @@
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const assert = require('node:assert/strict');
+
+const origin = process.env.WORKSPACE_TEST_URL || 'http://127.0.0.1:5187';
+const fixture = `
+import { emptyMember, initialLevels, initialRewards, initialGuidePages } from '/src/data.ts';
+const me = { ...emptyMember, id: 'qa', fullName: 'Taylor Morgan', preferredName: 'Taylor',
+  employmentId: 'QA-1', jobRole: 'Developer', status: 'active', isAdmin: window.qaAdmin,
+  contractType: 'CORE TEAM', benefitPrograms: ['FR Partners'], entraSetupCompleted: true };
+let state = { members: [me], levels: initialLevels, rewards: initialRewards, guidePages: initialGuidePages,
+  workRecords: [], scheduleShifts: [], scheduleCompletions: [], fileProjects: [], teamsInvites: [] };
+export const isSupabaseConfigured = true;
+export const supabase = { functions: { async invoke(name, { body }) {
+  if (name === 'upwork-oauth') return { data: { snapshot: { connected: false, contracts: [], timeEntries: [], profile: null } }, error: null };
+  if (name === 'github-oauth' || name === 'steam-oauth') return { data: { snapshot: { connected: false } }, error: null };
+  const replies = {
+    load: { state }, policy_status: { consentRequired: false }, save: { entraSyncWarnings: [] },
+    office: { requests: [], members: [] }, office_documents: { documents: [
+      { id: 'own', member_id: 'qa', title: 'NDA test', status: 'pending_signer' },
+      { id: 'review', member_id: 'other', recipient: 'Another member', title: 'GDPR test', status: 'pending_company' },
+    ] }, timesheet: { timesheet: { entries: [], timer: null } },
+  };
+  return { data: replies[body.action] || {}, error: null };
+} }, auth: { getSession: async () => ({ data: { session: null }, error: null }) } };
+`;
+
+(async () => {
+  const browser = await chromium.launch({ channel: 'msedge' });
+  const errors = [];
+  async function visit(width, admin) {
+    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' });
+    await context.route(/^https:\/\//, route => route.abort());
+    await context.route('**/src/supabase.ts', route => route.fulfill({ contentType: 'application/javascript', body: fixture }));
+    await context.addInitScript(admin => {
+      window.qaAdmin = admin;
+      localStorage.setItem('flat-reality-workspace-session', JSON.stringify({ memberId: 'qa', token: 'test', authMethod: 'entra', expiresAt: Date.now() + 60_000 }));
+    }, admin);
+    const page = await context.newPage();
+    page.setDefaultTimeout(7500);
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(origin);
+    await page.getByRole('heading', { name: 'Welcome back, Taylor' }).waitFor();
+    return page;
+  }
+  const noOverflow = async page => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  try {
+    const desktop = await visit(1050, true);
+    const nav = desktop.getByRole('navigation', { name: 'Workspace', exact: true });
+    await desktop.getByRole('heading', { name: 'Needs attention' }).waitFor().catch(async error => {
+      console.error(await desktop.locator('body').innerText(), errors);
+      throw error;
+    });
+    await noOverflow(desktop);
+    await nav.getByRole('button', { name: 'My Documents' }).click();
+    await desktop.getByRole('heading', { name: 'NDA test' }).waitFor();
+    assert.equal(await desktop.getByRole('heading', { name: 'GDPR test' }).count(), 0);
+    await desktop.getByRole('button', { name: 'Waiting for HR' }).click();
+    assert.equal(await desktop.getByRole('heading', { name: 'NDA test' }).count(), 0);
+    await nav.getByRole('button', { name: 'Review Queue' }).click();
+    await desktop.getByRole('heading', { name: 'GDPR test' }).waitFor();
+    await nav.getByRole('button', { name: 'People' }).click();
+    await desktop.getByRole('heading', { name: 'People', exact: true }).waitFor();
+    await desktop.getByRole('button', { name: /Taylor.*QA-1/ }).click();
+    assert.equal(await nav.isVisible(), true);
+    await noOverflow(desktop);
+    await desktop.getByRole('button', { name: 'Collapse sidebar' }).click();
+    await nav.getByRole('button', { name: 'HR', exact: true }).click();
+    await nav.getByRole('button', { name: 'People' }).waitFor();
+    await desktop.getByRole('button', { name: 'Profile menu' }).click();
+    await desktop.locator('.profile-quick-menu').getByRole('button', { name: 'profile', exact: true }).click();
+    for (const label of ['Profile', 'Contact', 'Payments', 'Skills', 'Integrations']) {
+      await desktop.locator('.profile-tabs').getByRole('button', { name: label, exact: true }).waitFor();
+    }
+    const mobile = await visit(390, false);
+    const mobileNav = mobile.locator('.mobile-tabbar');
+    assert.deepEqual(await mobileNav.locator('button').allTextContents(), ['Home', 'Timesheet', 'Guide', 'eOffice', 'LevelUp!', 'Profile']);
+    await mobile.getByRole('heading', { name: 'Jump To' }).waitFor();
+    assert.equal(await mobile.getByRole('heading', { name: 'Needs attention' }).count(), 0);
+    await mobileNav.getByRole('button', { name: 'eOffice' }).click();
+    await mobile.getByRole('heading', { name: 'eOffice', exact: true }).waitFor();
+    await noOverflow(mobile);
+    assert.deepEqual(errors, []);
+    console.log('Desktop HR, sidebar, profile and unchanged mobile navigation passed.');
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });
